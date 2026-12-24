@@ -1,7 +1,8 @@
 # Still True
 
 ContextCon: Remember Everything (YugabyteDB / HackerEarth), theme 1, "One Memory, Every Coding Agent".
-Status: plan only. Nothing here is built or measured yet.
+Status: the probe engine is built and tested (`stilltrue.py`, 9 tests). Nothing is connected to Meko yet and nothing
+is measured.
 
 ## Problem
 
@@ -29,6 +30,39 @@ A shared fact carries the command that proves it. Before an agent relies on the 
 Same tasks, same agents, three arms: no memory, plain Meko, Meko with checks. A set of facts, some made stale by a later
 commit. Report: tasks solved, tasks broken by a stale fact, tokens, seconds spent on checks. Publish every run,
 including the ones where checks did not help.
+
+## What is built
+
+```sh
+python3 stilltrue.py "contains config.env PORT=3000" /path/to/repo   # exit 0 true, 1 false, 2 unknown
+python3 -m unittest test_stilltrue
+```
+
+The first risk below is settled this way: shared memory never carries a command line. It carries a probe.
+
+| Probe | True when |
+| --- | --- |
+| `exists PATH` / `missing PATH` | git tracks the file and it is there / it is not |
+| `contains PATH TEXT` / `lacks PATH TEXT` | the tracked file has the literal text / does not |
+| `run NAME` | the argv listed under NAME in the committed `.stilltrue.json` exits 0 |
+
+- File probes see only what git tracks, inside the repository, never through a symlink. An untracked `.env` does not
+  exist for a probe, so a teammate cannot read it bit by bit through a memory, and every member gets the same answer.
+- `run NAME` takes its argv from `.stilltrue.json` as committed at HEAD. A local edit to that file makes the verdict
+  unknown. Exit 0 is true, exit 1 is false, anything else (timeout, missing tool, other exit code) is unknown.
+- A fact that is false only because of an uncommitted edit is false here and is not retired: the team still has the
+  old code. `retire` is set only when the probe fails against a committed state, and the result names the commit.
+- Each of these rules has a test, and removing any one of six of them makes the suite fail (checked by hand,
+  24 Dec 2026).
+
+Not handled: `run` trusts whatever the allowed command reads, including untracked files; text matching is literal.
+
+## Next
+
+- Meko side. `memory_update` and `memory_delete_by_id` need the `agent_id` of the writer (MCP reference), so Codex
+  cannot delete what Claude Code wrote by itself. Retirement has to be a second memory that points at the first one and
+  names the probe and the commit, and recall has to honour it. Not built.
+- `remember` and `recall` commands on top of the engine, then the three-arm measurement.
 
 ## Risks to settle first
 
