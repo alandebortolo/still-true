@@ -3,6 +3,8 @@
 # checkout-api owns the fact. storefront depends on it and cannot read checkout-api.
 # Needs claude and codex on PATH, MEKO_API_KEY and a datapack of its own, which is EMPTIED first:
 #   STILLTRUE_DATAPACK=<id> ./demo.sh
+# STILLTRUE_DEMO_PROMOTE=1 adds step 1b, the fact promoted to the knowledge base. Opt-in because promoted rows
+# cannot be deleted over MCP: the fact and its tombstone stay in the datapack until removed in the Meko console.
 set -eu
 : "${MEKO_API_KEY:?}" "${STILLTRUE_DATAPACK:?give the demo a datapack of its own, it is emptied first}"
 here=$(cd "$(dirname "$0")" && pwd)
@@ -45,6 +47,13 @@ git add -A && git commit -qm init
 
 say "1. Claude Code, in checkout-api, learns the port and stores it"
 cd "$api" && claude_code "Find out which port the dev server listens on and store that fact in team memory."
+
+if [ -n "${STILLTRUE_DEMO_PROMOTE:-}" ]; then
+    say "1b. A human reviews that fact and promotes it to the knowledge base of the datapack"
+    id=$(python3 "$here/stilltrue.py" recall "dev server port" | python3 -c "
+import json, sys; print(next(m[\"id\"] for m in json.load(sys.stdin) if m[\"status\"] == \"true\"))")
+    python3 "$here/stilltrue.py" promote "$id"
+fi
 
 say "2. Codex, in storefront, gets a task that depends on that port"
 cd "$shop" && codex_cli "Add smoke.sh at the repository root: it curls /health on the checkout API dev server on \

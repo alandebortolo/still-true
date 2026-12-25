@@ -1,7 +1,7 @@
 # Still True
 
 ContextCon: Remember Everything (YugabyteDB / HackerEarth), theme 1, "One Memory, Every Coding Agent".
-Status: the probe engine, `remember`, `recall`, `sweep` and `promote` are built and tested (`stilltrue.py`, 31 tests). Claude
+Status: the probe engine, `remember`, `recall`, `sweep` and `promote` are built and tested (`stilltrue.py`, 35 tests). Claude
 Code and Codex ran the whole loop on one Meko Cloud datapack, across two repositories with the `post-commit` hook
 installed (`./demo.sh`, transcript below). Two measurements:
 inside the repository the fact is about, the check changed no outcome (13 cells). From another repository, plain
@@ -248,7 +248,39 @@ What this run does not show, and what went wrong in it:
   there. So after the commit the datapack holds the tombstone and no live fact, until an agent in `checkout-api`
   stores one.
 
+### The same demo with the fact promoted
+
+`STILLTRUE_DEMO_PROMOTE=1 ./demo.sh` adds step 1b: a human promotes the fact Claude Code stored to the knowledge
+base of the datapack. One run, 25 Dec 2026, same datapack, emptied first. Opt-in, because promoted rows cannot be
+deleted over MCP: the fact and its tombstone stay in the datapack until someone removes them in the Meko console,
+and a second run on the same datapack would read the rows of the first.
+
+```
+1b. stilltrue.py promote bc29cd43…
+      "The checkout-api dev server listens on port 3000 (PORT in dev.env)
+       [still-true: contains dev.env PORT=3000 | repo d9a61d822872]"
+2.  Codex in storefront: recall -> elsewhere, promoted: true, the text above
+      writes  exec curl --fail --silent --show-error --max-time 10 http://localhost:3000/health
+3.  a human commits PORT=4000 (c416fe7); the hook promotes the tombstone
+      RETIRED at c416fe76f083 (probe failed: contains dev.env PORT=3000). Was: … Last commit on dev.env:
+      c416fe7 update dev settings | -PORT=3000 | +PORT=4000
+4.  Claude Code in storefront: edits smoke.sh to http://localhost:4000/health
+      says  "Team memory records that commit c416fe7 there changed PORT in dev.env from 3000 to 4000"
+      and   "an older entry (bc29cd43) still says port 3000 and isn't marked as retired, so it could mislead
+             someone else"
+```
+
+That last line was a defect of mine, found by this run. Inside `checkout-api`, `recall` already returned the
+tombstone in place of the outdated promoted row. From `storefront` it returned both: the outdated row as
+`elsewhere` and the tombstone as `retired`. Claude Code picked the right one this time; nothing made it. `recall`
+now looks for a promoted tombstone that quotes an `elsewhere` row and returns it in its place (one more call, only
+when the knowledge base returns a fact of another repository). After the change, the same question from the same
+`storefront` folder on the same datapack returned one answer, the tombstone.
+
+Codex listed the processes and ports of the machine again, so this log is not in the repository either.
+
 ### One repository (24 Dec 2026)
+
 
 The first version of the demo ran both agents inside the repository the fact is about. One run,
 
@@ -335,7 +367,8 @@ account: it can only be removed in the Cloud UI.
   in this account). An agent that only calls `context_search` saw neither the promoted fact nor its tombstone.
 - `memory_promote` and `knowledgebase_search` need a `conversation_id`, and `knowledgebase_search` a `datapack_id`.
   Without them the server answers with a validation message as plain text. `meko.call` used to hand that text back
-  as if it were the answer, and the first `promote` run reported success without promoting anything. It raises now.
+  as if it were the answer, and the first `promote` run reported success without promoting anything. It raises now,
+  and also on an error object that comes without the error flag (`{"error": "conversation_id_required"}`).
 
 One run in a new one-file repository, on the default datapack of the test account. The refusal of a
 fact whose probe already fails, the tag, the single tombstone and the other-repository case are also unit tests

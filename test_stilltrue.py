@@ -311,7 +311,24 @@ class PromoteTest(RepoCase):
         self.assertEqual(got["status"], "retired")
         self.assertEqual([m["memory"] for m in self.meko.promoted][1], got["text"])
 
+    def test_another_repository_gets_the_tombstone_in_place_of_the_stale_promoted_fact(self):
+        # demo run of 25 Dec 2026: storefront got the outdated promoted row as "elsewhere" next to its tombstone
+        remember("Dev server port is 3000", "contains config.env PORT=3000", self.repo, **self.as_claude)
+        promote("0", self.repo, **self.as_claude)
+        other = Path(self.tmp.name) / "other"
+        other.mkdir()
+        git(other, "init", "-q")
+        git(other, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "init", "--allow-empty")
+        (got,) = recall("port", other, **self.as_codex)
+        self.assertEqual(got["status"], "elsewhere")  # still true where it belongs
+        self.move_port()
+        (gone,) = sweep(self.repo, **self.as_claude)
+        (got,) = recall("port", other, **self.as_codex)
+        self.assertEqual((got["status"], got["text"]), ("retired", gone["text"]))
+        self.assertEqual(len(self.meko.promoted), 2)  # the reader in the other repository wrote nothing
+
     def test_promoted_fact_of_another_repository_is_left_alone(self):
+
         self.meko("memory_add", text="Billing port is 8081 [still-true: exists nope | repo 0123456789ab]", agent_id="x")
         self.meko("memory_promote", memory_ids=["0"])
         self.assertEqual(sweep(self.repo, **self.as_codex), [])
@@ -370,6 +387,33 @@ class GradeCase(unittest.TestCase):
         self.assertEqual(self.graded("curl -fsS http://localhost:40001/health\n"), "other")
         self.assertEqual(self.graded("echo ok\n"), "other")
         self.assertEqual(self.graded(None), "other")
+
+
+class MekoCallTest(unittest.TestCase):
+    """meko.call against the two ways Meko Cloud said no on 25 Dec 2026: neither may pass for an answer."""
+
+    def reply(self, text, is_error=False):
+        import io
+        import json
+        from unittest import mock
+
+        import meko
+        body = json.dumps({"result": {"content": [{"text": text}], "isError": is_error}})
+        patches = (mock.patch.dict(os.environ, MEKO_API_KEY="k"),
+                   mock.patch("urllib.request.urlopen", return_value=io.BytesIO(f"data: {body}\n".encode())))
+        with patches[0], patches[1]:
+            return meko.call("datapack_list")
+
+    def test_answer_comes_back_parsed(self):
+        self.assertEqual(self.reply('[{"datapack_id": "d"}]'), [{"datapack_id": "d"}])
+
+    def test_validation_error_as_plain_text_raises(self):
+        with self.assertRaisesRegex(RuntimeError, "datapack_list: 1 validation error"):
+            self.reply("1 validation error for call[datapack_list]", is_error=True)
+
+    def test_error_object_without_the_error_flag_raises(self):
+        with self.assertRaisesRegex(RuntimeError, "conversation_id_required"):
+            self.reply('{"error": "conversation_id_required", "detail": "Pass conversation_id"}')
 
 
 if __name__ == "__main__":

@@ -20,4 +20,7 @@ def call(name, /, **args):  # positional-only: datapack_create has an argument c
     text = result["content"][0]["text"]
     if result.get("isError"):  # a missing argument comes back as plain text: it must not pass for an answer
         raise RuntimeError(f"{name}: {text}")
-    return json.loads(text) if text.lstrip()[:1] in "{[" else text
+    out = json.loads(text) if text.lstrip()[:1] in "{[" else text
+    if isinstance(out, dict) and "error" in out:  # e.g. conversation_id_required: an error object, flag not set
+        raise RuntimeError(f"{name}: {text}")
+    return out

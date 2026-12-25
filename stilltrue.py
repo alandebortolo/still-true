@@ -210,10 +210,11 @@ def recall(query, repo=".", *, call, conversation_id, agent_id, limit=5):
     elsewhere (a fact of another repository: its probe cannot run here, so it is neither checked nor retired).
     A fact disproved at a committed state is rewritten in place as a tombstone naming the probe and
     the commit, so every agent sees why it was retired. Meko keeps the metadata on update.
-    A promoted fact cannot be rewritten: its tombstone is promoted next to it and returned in its place.
+    A promoted fact cannot be rewritten: its tombstone is promoted next to it and returned in its place,
+    also to a reader in another repository, who cannot run the probe but can read the tombstone.
     """
     who = dict(conversation_id=conversation_id, agent_id=agent_id)
-    out, here = [], repo_id(repo)
+    out, here, rows = [], repo_id(repo), None
     for m in call("memory_search", query=query, limit=limit, **who)["results"]:
         meta = m.get("metadata") or {}
         probe = meta.get("still_true")
@@ -226,6 +227,10 @@ def recall(query, repo=".", *, call, conversation_id, agent_id, limit=5):
         probe = tag and tag[1]
         status, text = _status(hit["chunk_text"], probe, bool(tag) and tag[2] == here[:12], repo,
                                lambda now: _retire_promoted(hit["chunk_text"], probe, now.head, repo, call, who)[0])
+        if status == "elsewhere":  # its own repository may have retired it since: the row never changes
+            rows = _promoted(call, who) if rows is None else rows
+            text = next((r["data"] for r in rows if r["data"].startswith(RETIRED) and text in r["data"]), text)
+            status = "retired" if text.startswith(RETIRED) else status
         if all(o["text"] != text for o in out):  # the outdated row and its tombstone both match: one answer
             out.append({"status": status, "text": text, "probe": probe, "by": src.get("agent_id"),
                         "id": src.get("memory_id"), "promoted": True})
