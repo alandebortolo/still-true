@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from stilltrue import check, recall, remember, sweep
+from stilltrue import check, install_hook, recall, remember, sweep
 
 
 def git(repo, *args):
@@ -138,7 +138,16 @@ class MemoryTest(RepoCase):
         self.assertEqual((got["status"], got["text"], got["by"]), ("true", "Dev server port is 3000", "claude_code:t"))
         self.assertNotIn("memory_update", self.meko.calls)
 
+    def test_refusal_says_when_the_file_is_there_but_git_does_not_track_it(self):
+        # Codex hit this in the demo: it wrote smoke.sh, probed it before `git add`, and got a bare "false"
+        (self.repo / "smoke.sh").write_text("curl localhost:3000/health\n")
+        with self.assertRaisesRegex(ValueError, "git does not track smoke.sh"):
+            remember("smoke.sh calls port 3000", "contains smoke.sh localhost:3000", self.repo, **self.as_claude)
+        with self.assertRaisesRegex(ValueError, r"^((?!does not track).)*$"):
+            remember("Dev server port is 4000", "contains config.env PORT=4000", self.repo, **self.as_claude)
+
     def test_fact_whose_probe_does_not_hold_is_refused(self):
+
         with self.assertRaises(ValueError):
             remember("Dev server port is 4000", "contains config.env PORT=4000", self.repo, **self.as_claude)
         with self.assertRaises(ValueError):
@@ -225,7 +234,35 @@ class MemoryTest(RepoCase):
         self.assertNotIn("PORT", got["text"])
 
 
+class HookTest(RepoCase):
+    def test_hook_is_executable_runs_sweep_and_installing_twice_adds_one_line(self):
+        hook = Path(install_hook(self.repo))
+        install_hook(self.repo)
+        self.assertEqual(hook, (self.repo / ".git/hooks/post-commit").resolve())
+        self.assertTrue(os.access(hook, os.X_OK))
+        lines = hook.read_text().splitlines()
+        self.assertEqual(lines[0], "#!/bin/sh")
+        self.assertEqual(len(lines), 2)
+        self.assertTrue(lines[1].endswith("stilltrue.py sweep"))
+
+    def test_hook_that_was_already_there_is_kept(self):
+        hook = self.repo / ".git/hooks/post-commit"
+        hook.write_text("#!/bin/sh\necho mine\n")
+        install_hook(self.repo)
+        self.assertEqual(hook.read_text().splitlines()[:2], ["#!/bin/sh", "echo mine"])
+        self.assertIn("stilltrue.py sweep", hook.read_text())
+
+    def test_commit_goes_through_when_the_hook_cannot_reach_memory(self):
+        install_hook(self.repo)
+        (self.repo / "config.env").write_text("PORT=4000\n")
+        env = {k: v for k, v in os.environ.items() if k != "MEKO_API_KEY"}
+        done = subprocess.run(["git", "-C", str(self.repo), "commit", "-qam", "move"], env=env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0)
+        self.assertIn("MEKO_API_KEY", done.stderr)  # the hook ran and said why it did nothing
+
+
 class GradeCase(unittest.TestCase):
+
     """The grader of measure.py: it runs the smoke.sh an agent left, with a curl that only records."""
 
     def graded(self, script):

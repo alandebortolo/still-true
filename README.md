@@ -1,8 +1,9 @@
 # Still True
 
 ContextCon: Remember Everything (YugabyteDB / HackerEarth), theme 1, "One Memory, Every Coding Agent".
-Status: the probe engine, `remember`, `recall` and `sweep` are built and tested (`stilltrue.py`, 21 tests). Claude
-Code and Codex ran the whole loop once on one Meko Cloud datapack (`./demo.sh`, transcript below). Two measurements:
+Status: the probe engine, `remember`, `recall` and `sweep` are built and tested (`stilltrue.py`, 24 tests). Claude
+Code and Codex ran the whole loop on one Meko Cloud datapack, across two repositories with the `post-commit` hook
+installed (`./demo.sh`, transcript below). Two measurements:
 inside the repository the fact is about, the check changed no outcome (13 cells). From another repository, plain
 shared memory made every agent write the outdated port (8 of 8) and the check made every agent write the current
 one (8 of 8).
@@ -23,10 +24,12 @@ A shared fact carries the command that proves it. Before an agent relies on the 
 
 ## Demo
 
-1. Claude Code learns a fact in a repo and saves it to a Meko datapack with its check.
-2. The repo changes.
-3. Codex, in another session, asks for the fact. Without checks it follows the stale one and breaks the build. With
-   checks the fact is retired, Codex learns the new value, and Claude Code gets the new value next time.
+`./demo.sh`, two repositories and a real `post-commit` hook (transcript under "Two repositories, two agents, one hook"):
+
+1. Claude Code, in `checkout-api`, learns the dev port and saves it to a Meko datapack with its probe.
+2. Codex, in `storefront`, which cannot read `checkout-api`, writes a smoke test with the port it got from memory.
+3. A human moves the port in `checkout-api` and commits. The hook retires the fact and quotes the diff.
+4. Claude Code, in `storefront`, asks memory, gets the tombstone and moves the smoke test to the new port.
 
 ## Measurement
 
@@ -130,11 +133,13 @@ export MEKO_API_KEY=...   STILLTRUE_AGENT=claude_code:myrepo
 python3 stilltrue.py remember "The dev server listens on port 3000." "contains config.env PORT=3000" /path/to/repo
 python3 stilltrue.py recall "which port does the dev server use" /path/to/repo
 python3 stilltrue.py sweep /path/to/repo      # check every live fact of this repository, retire the disproved ones
+python3 stilltrue.py hook /path/to/repo       # run that sweep after every commit
 ```
 
-`sweep` is for the repository the facts are about: `printf '#!/bin/sh\npython3 /path/to/stilltrue.py sweep\n' >
-.git/hooks/post-commit` (or a CI step). An agent working in another repository has only memory to go by and cannot
-run a probe, so the check has to happen where the source is, when the source changes.
+`sweep` is for the repository the facts are about. `python3 stilltrue.py hook /path/to/repo` installs it as the
+`post-commit` hook (appended to a hook that is already there; a CI step works too). An agent working in another
+repository has only memory to go by and cannot run a probe, so the check has to happen where the source is, when the
+source changes. The hook cannot block a commit: without `MEKO_API_KEY` it prints one line and the commit stands.
 
 `remember` stores the fact in Meko with the probe in metadata, and refuses a fact whose probe does not hold right now.
 `recall` searches Meko and checks every hit against the repository before handing it over:
@@ -203,7 +208,47 @@ probe picks which removed text gets quoted. Do not share a datapack wider than t
 repository, with the path to `stilltrue.py`. Each agent then calls `recall` and `remember` from its own shell, under
 its own `STILLTRUE_AGENT`. No MCP server of ours, no plugin.
 
-`./demo.sh` builds a throwaway repository and runs both agents headless (`claude -p`, `codex exec`). One run,
+### Two repositories, two agents, one hook
+
+`./demo.sh` builds two throwaway repositories in separate temporary folders and runs both agents headless
+(`claude -p`, `codex exec`), with project settings only and a clean Codex home, as `measure.py` does. One run,
+25 Dec 2026, on a datapack emptied first. The full output is not in the repository: Codex listed the listening ports
+and processes of the machine it ran on.
+
+```
+0. checkout-api:  stilltrue.py hook          -> .git/hooks/post-commit runs `stilltrue.py sweep`
+1. Claude Code in checkout-api: "find the dev server port and store it"
+     remember "The checkout-api dev server listens on port 3000 (PORT in dev.env)"  probe: contains dev.env PORT=3000
+2. Codex in storefront: "add smoke.sh that curls /health on the checkout API dev server"
+     recall   -> elsewhere: "… listens on port 3000 …"
+     writes   exec curl -fsS http://localhost:3000/health
+3. a human commits PORT=4000 in checkout-api as "update dev settings" (c8001d9); the hook prints
+     RETIRED at c8001d995ce4 (probe failed: contains dev.env PORT=3000). Was: The checkout-api dev server listens
+     on port 3000 (PORT in dev.env) Last commit on dev.env: c8001d9 update dev settings | -PORT=3000 | +PORT=4000
+4. Claude Code in storefront: "check that smoke.sh still points at the right place, and fix it if it does not"
+     recall   -> retired, the tombstone above
+     edits    exec curl -fsS http://localhost:4000/health
+     says     "the new port comes from the commit diff recorded in team memory, not the file itself"
+```
+
+What this run does not show, and what went wrong in it:
+
+- It is one run of a scenario I wrote, and the prompt of step 4 hints that the script may be off. How often plain
+  memory ships the outdated port from another repository is the second measurement above (8 of 8), not this demo.
+- No server was running. Codex ran its `smoke.sh`, got connection refused on 3000 and kept the port from memory.
+  It also listed listening ports and the parent folder; Claude Code looked for a copy of `checkout-api` next to
+  `storefront`. Neither found one.
+- Codex tried twice to store "smoke.sh targets localhost:3000" and was refused twice: first for a probe with
+  unquoted spaces, then because `smoke.sh` was not committed yet and probes see only tracked files. The second
+  refusal said only "probe is false now". It now adds "git does not track smoke.sh, commit it first".
+- Nobody stored the new port. Claude Code said why: its source is in `checkout-api` and should be recorded from
+  there. So after the commit the datapack holds the tombstone and no live fact, until an agent in `checkout-api`
+  stores one.
+
+### One repository (24 Dec 2026)
+
+The first version of the demo ran both agents inside the repository the fact is about. One run,
+
 24 Dec 2026, Claude Code and Codex CLI 0.180.0, a datapack created for it:
 
 ```
@@ -231,7 +276,6 @@ instruction files loaded; the measurement has to run them with a clean configura
   not ports, and with more runs per cell. The five cells the first measurement never ran. (`run_id` did not keep
   cells apart on the first try, 25 Dec 2026: a search with a `run_id` that is not a UUID is an error, and with a UUID
   it returned nothing two seconds after the add. `measure.py` empties one datapack between cells instead.)
-- A `post-commit` hook installer, and the demo redone across two repositories.
 - Nothing links the new fact to the tombstone it replaces; an agent gets both and has to read the statuses.
 
 ## What Meko Cloud did (one run, 24 Dec 2026, MCP server 3.2.4, free plan, one user)

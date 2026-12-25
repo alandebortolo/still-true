@@ -91,7 +91,9 @@ def check(probe, repo="."):
         return Result("true", probe, head=head)
     # an uncommitted edit disproves the fact here only; the team still has the old code
     committed = _git(repo, "diff", "--quiet", "HEAD", *pathspec).returncode == 0
-    return Result("false", probe, retire=committed, head=head)
+    untracked = op != "run" and path is None and (repo / rel).exists()
+    why = f"; git does not track {rel}, commit it first" if untracked else ""
+    return Result("false", probe + why, retire=committed, head=head)
 
 
 RETIRED = "RETIRED at "
@@ -194,17 +196,36 @@ def sweep(repo=".", *, call, conversation_id, agent_id):
         page += 1
 
 
+def install_hook(repo="."):
+    """Make `git commit` in this repository run `sweep`. Returns the path of the post-commit hook."""
+    hook = (Path(repo) / _git(repo, "rev-parse", "--git-path", "hooks/post-commit").stdout.strip()).resolve()
+    line = f"python3 {shlex.quote(str(Path(__file__).resolve()))} sweep\n"
+    # shortcut: appended, so a hook that ends in `exec` or `exit` never reaches it; put the line first in that case
+    old = hook.read_text() if hook.exists() else "#!/bin/sh\n"
+    if line not in old:
+        hook.parent.mkdir(parents=True, exist_ok=True)
+        hook.write_text(old + ("" if old.endswith("\n") else "\n") + line)
+        hook.chmod(0o755)
+    return str(hook)
+
+
 USAGE = """usage: stilltrue.py '<probe>' [repo]
+
        stilltrue.py remember '<fact>' '<probe>' [repo]
        stilltrue.py recall '<question>' [repo]
        stilltrue.py sweep [repo]          (post-commit hook or CI of the repository the facts are about)
+       stilltrue.py hook [repo]           (install that post-commit hook)
 remember/recall/sweep need MEKO_API_KEY; STILLTRUE_AGENT names the agent (default cli:still-true);
 STILLTRUE_DATAPACK picks a datapack other than the default of the key."""
 VERBS = {"remember": (remember, (2, 3)), "recall": (recall, (1, 2)), "sweep": (sweep, (0, 1))}
 
 if __name__ == "__main__":
     verb, n = (sys.argv[1], len(sys.argv) - 2) if len(sys.argv) > 1 else ("", 0)
-    if verb in VERBS and n in VERBS[verb][1]:
+    if verb == "hook" and n in (0, 1):
+        print(install_hook(*sys.argv[2:]))
+    elif verb in VERBS and n in VERBS[verb][1]:
+        if "MEKO_API_KEY" not in os.environ:
+            sys.exit("still true: MEKO_API_KEY is not set, team memory was not checked")
         import uuid
 
         import meko
