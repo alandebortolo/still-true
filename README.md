@@ -12,7 +12,8 @@ one (8 of 8).
 
 Shared memory spreads what one agent learned to every agent. It spreads a fact that stopped being true just as well:
 the port that moved, the flag that was renamed, the decision that was reversed. In Meko a promoted memory that has gone
-stale stays until an owner or maintainer deletes it by hand (docs, "Promote and share").
+stale stays until an owner or maintainer deletes it by hand (docs, "Promote and share"). Over MCP it cannot be
+changed at all, and this tool does not reach it either (see "Promoted memories").
 
 ## Idea
 
@@ -272,6 +273,8 @@ instruction files loaded; the measurement has to run them with a clean configura
 
 ## Next
 
+- Promoted facts. Check the probe before `memory_promote`, and write the retirement as a new promoted memory, since
+  the outdated one cannot be changed over MCP (see "Promoted memories").
 - The cross-repository measurement with an arm where someone deletes outdated memories by hand, with facts that are
   not ports, and with more runs per cell. The five cells the first measurement never ran. (`run_id` did not keep
   cells apart on the first try, 25 Dec 2026: a search with a `run_id` that is not a UUID is an error, and with a UUID
@@ -293,6 +296,24 @@ instruction files loaded; the measurement has to run them with a clean configura
 - `metadata` has to be a JSON string (a dict is rejected) and `conversation_id` has to be a UUID.
 - `memory_update` sent as another agent id rewrote the text and kept the metadata; `memory_search` still finds the
   rewritten memory. `memory_update` takes no metadata, so the retirement record lives in the text.
+
+### Promoted memories (one run, 25 Dec 2026, one user)
+
+A fact was stored with a probe and then promoted with `memory_promote`. After that:
+
+- `memory_search` no longer returns it and `memory_get_by_id` answers `not_found`.
+- `memory_get_all` with `promoted=true` lists the text without metadata. `knowledgebase_search` returns it with
+  `metadata_filters` of `source`, `agent_id` and `memory_id` only. The probe does not travel with the promotion.
+- `memory_update` and `memory_delete_by_id` answer `memory_is_promoted`: "Promoted memories are not yet mutable
+  through MCP (GH #314) … Until then, use the Cloud UI's Learnings tab."
+- `context_search` asked "which port does the billing service use" returned an empty knowledge base bucket, twice
+  within about a minute of the promotion. `knowledgebase_search` asked "billing service port 8081" found the fact.
+
+What this means for Still True: it reaches a fact only before promotion. `recall` and `sweep` do not see a promoted
+fact, and no agent can retire one over MCP today. Every run in this README is one Meko user with two agent ids. The
+tool reference says `memory_search` returns the caller's own memories and that promotion is how a memory reaches the
+other members of a datapack; between two users nothing was tried. The test fact is still promoted in the default
+datapack of the test account ("Promote test R1319"): it can only be removed in the Cloud UI.
 
 ## Risks to settle first
 

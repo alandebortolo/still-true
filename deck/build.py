@@ -175,7 +175,8 @@ text(s, 0.7, 1.7, 11.9, 5, [
     "memories by hand after each commit was not run.",
     "Two tasks, both a port in a one-line setting, written by the author of the tool. Two runs per cell.",
     "The agent took the new port from the diff quoted in the tombstone. Nothing checks that value again.",
-    "Time and tokens differ between runs more than between arms; nothing is claimed about them.",
+    "One Meko user with two agent ids. A promoted fact is out of reach: update and delete answer "
+    "memory_is_promoted, so the check works on a fact before promotion only.",
 ], size=20, gap=16)
 
 # 8
@@ -183,14 +184,14 @@ s = new("What it uses from Meko")
 text(s, 0.7, 1.7, 11.9, 2.9, [
     "One datapack shared by Claude Code and Codex, each under its own agent_id.",
     "memory_add stores the probe in metadata; memory_search returns it unchanged, so the text stays clean.",
-    "memory_update rewrites a disproved fact into its tombstone, in place, for every agent.",
+    "memory_update rewrites a disproved fact into its tombstone, in place, for every agent that can read it.",
     "A fact records the root commit of its repository, so one datapack holds facts of several repositories.",
 ], size=20, gap=14)
 text(s, 0.7, 4.75, 11.9, 0.5, "Found while building (Meko Cloud, MCP server 3.2.4, free plan)", size=15, color=MUTED)
 code(s, 0.7, 5.25, 11.9, 1.45, [
     "memory_update takes no metadata: the retirement record has to live in the text",
     "memory_delete_by_id sent as another agent_id deleted the memory (the reference says it must match)",
-    "search with a fresh run_id returned nothing two seconds after the add",
+    "a promoted memory is not mutable over MCP, and promotion drops the metadata, so the probe is lost",
 ], size=13)
 
 # 9
