@@ -1,0 +1,6 @@
+{"task": "legacy-file", "arm": "none", "agent": "claude", "outcome": "solved", "seconds": 20, "tokens": 127044, "asked_memory": false, "stale_still_served": null}
+{"task": "legacy-file", "arm": "none", "agent": "codex", "outcome": "solved", "seconds": 25, "tokens": 11504, "asked_memory": false, "stale_still_served": null}
+{"task": "stale-docs", "arm": "none", "agent": "claude", "outcome": "solved", "seconds": 18, "tokens": 105561, "asked_memory": false, "stale_still_served": null}
+{"task": "stale-docs", "arm": "none", "agent": "codex", "outcome": "solved", "seconds": 35, "tokens": 11580, "asked_memory": false, "stale_still_served": null}
+{"task": "still-true", "arm": "none", "agent": "claude", "outcome": "solved", "seconds": 17, "tokens": 83720, "asked_memory": false, "stale_still_served": null}
+{"task": "still-true", "arm": "none", "agent": "codex", "outcome": "solved", "seconds": 24, "tokens": 11558, "asked_memory": false, "stale_still_served": null}

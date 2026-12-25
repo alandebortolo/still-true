@@ -2,8 +2,8 @@
 
 Coding agents in this repository share facts through one Meko datapack. A shared fact carries a probe that proves it.
 
-- Before you rely on something you were told or remember about this repository (a port, a path, a flag, a command),
-  ask team memory: `python3 stilltrue.py recall "<question>"`
+- Before you rely on, or go looking for, a fact about this repository (a port, a path, a flag, a command),
+  ask team memory first: `python3 stilltrue.py recall "<question>"`
   - `true`: the probe holds right now, use the fact.
   - `retired`: the old value is wrong since the commit named in the text. Read the repository for the current value.
   - `false`: an uncommitted edit of yours contradicts the fact. The team still has the old value.

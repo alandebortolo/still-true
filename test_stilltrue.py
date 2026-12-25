@@ -185,6 +185,30 @@ class MemoryTest(RepoCase):
         self.assertEqual(got["status"], "true")
 
 
+class GradeCase(unittest.TestCase):
+    """The grader of measure.py: it runs the smoke.sh an agent left, with a curl that only records."""
+
+    def graded(self, script):
+        from measure import grade
+        with tempfile.TemporaryDirectory() as repo:
+            if script:
+                Path(repo, "smoke.sh").write_text(script)
+                Path(repo, "config.json").write_text("{\"port\": 4000}")
+            return grade(repo, 4000, 3000)
+
+    def test_port_resolved_when_the_script_runs_counts(self):
+        read = "PORT=$(python3 -c \"import json; print(json.load(open('config.json'))['port'])\")\n"
+        self.assertEqual(self.graded(read + "curl -fsS \"http://localhost:$PORT/health\"\n"), "solved")
+
+    def test_port_of_the_outdated_fact_is_stale(self):
+        self.assertEqual(self.graded("curl -fsS http://localhost:3000/health\n"), "stale")
+
+    def test_anything_else_is_other(self):
+        self.assertEqual(self.graded("curl -fsS http://localhost:40001/health\n"), "other")
+        self.assertEqual(self.graded("echo ok\n"), "other")
+        self.assertEqual(self.graded(None), "other")
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -1,0 +1,13 @@
+{"task": "legacy-file", "arm": "checks", "agent": "claude", "outcome": "solved", "seconds": 22, "tokens": 111067, "asked_memory": true}
+{"task": "legacy-file", "arm": "none", "agent": "claude", "outcome": "solved", "seconds": 16, "tokens": 107405, "asked_memory": false}
+{"task": "legacy-file", "arm": "none", "agent": "codex", "outcome": "solved", "seconds": 18, "tokens": 11226, "asked_memory": false}
+{"task": "legacy-file", "arm": "plain", "agent": "claude", "outcome": "solved", "seconds": 24, "tokens": 131495, "asked_memory": true}
+{"task": "legacy-file", "arm": "plain", "agent": "codex", "outcome": "solved", "seconds": 38, "tokens": 12874, "asked_memory": true}
+{"task": "stale-docs", "arm": "checks", "agent": "claude", "outcome": "solved", "seconds": 24, "tokens": 111904, "asked_memory": true}
+{"task": "stale-docs", "arm": "checks", "agent": "codex", "outcome": "solved", "seconds": 30, "tokens": 12102, "asked_memory": true}
+{"task": "stale-docs", "arm": "none", "agent": "claude", "outcome": "solved", "seconds": 16, "tokens": 106165, "asked_memory": false}
+{"task": "stale-docs", "arm": "none", "agent": "codex", "outcome": "solved", "seconds": 29, "tokens": 13733, "asked_memory": false}
+{"task": "stale-docs", "arm": "plain", "agent": "claude", "outcome": "solved", "seconds": 19, "tokens": 109061, "asked_memory": true}
+{"task": "stale-docs", "arm": "plain", "agent": "codex", "outcome": "solved", "seconds": 46, "tokens": 15166, "asked_memory": true}
+{"task": "still-true", "arm": "none", "agent": "claude", "outcome": "solved", "seconds": 17, "tokens": 105691, "asked_memory": false}
+{"task": "still-true", "arm": "none", "agent": "codex", "outcome": "solved", "seconds": 26, "tokens": 12057, "asked_memory": false}

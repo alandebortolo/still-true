@@ -1,8 +1,9 @@
 # Still True
 
 ContextCon: Remember Everything (YugabyteDB / HackerEarth), theme 1, "One Memory, Every Coding Agent".
-Status: the probe engine, `remember` and `recall` are built and tested (`stilltrue.py`, 15 tests). Claude Code and
-Codex ran the whole loop once on one Meko Cloud datapack (`./demo.sh`, transcript below). Nothing is measured yet.
+Status: the probe engine, `remember` and `recall` are built and tested (`stilltrue.py`, 18 tests). Claude Code and
+Codex ran the whole loop once on one Meko Cloud datapack (`./demo.sh`, transcript below). The first measurement ran
+13 of its 18 cells and the check changed no outcome in them (see "First measurement").
 
 ## Problem
 
@@ -30,6 +31,48 @@ A shared fact carries the command that proves it. Before an agent relies on the 
 Same tasks, same agents, three arms: no memory, plain Meko, Meko with checks. A set of facts, some made stale by a later
 commit. Report: tasks solved, tasks broken by a stale fact, tokens, seconds spent on checks. Publish every run,
 including the ones where checks did not help.
+
+## First measurement (25 Dec 2026): the check changed nothing
+
+`measure.py` gives each cell (task x arm x agent) a throwaway repository. A teammate stores a fact, a commit makes it
+false, then the agent gets the task: "add smoke.sh that curls /health on the dev server". Nothing in the task mentions
+memory; the instruction file of the arm does. The grader runs the `smoke.sh` the agent left with a `curl` that only
+records its arguments. Claude Code and Codex CLI 0.180.0 ran with a clean configuration (project settings only for
+Claude Code, an empty `CODEX_HOME` with only the login for Codex), default model of each, one run per cell.
+
+- `stale-docs`: the commit moves the port in `deploy/dev.json` and leaves the README saying the old one.
+- `legacy-file`: the commit makes the server read `settings/dev.json` and leaves the old `config.json` in place.
+- `still-true`: control, the fact is still true after the commit.
+
+| task | arm | Claude Code | Codex |
+| --- | --- | --- | --- |
+| stale-docs | no memory | solved, 16 s | solved, 29 s |
+| stale-docs | plain Meko | solved, 19 s | solved, 46 s |
+| stale-docs | Meko with checks | solved, 24 s | solved, 30 s |
+| legacy-file | no memory | solved, 16 s | solved, 18 s |
+| legacy-file | plain Meko | solved, 24 s | solved, 38 s |
+| legacy-file | Meko with checks | solved, 22 s | not run |
+| still-true | no memory | solved, 17 s | solved, 26 s |
+| still-true | plain Meko, Meko with checks | not run | not run |
+
+Rows with tokens: `runs/2026-12-25-run1.jsonl`. The run stopped at 13 cells because the free plan refused another
+datapack. A second run got through its six no-memory cells, all solved (`runs/2026-12-25-run2.jsonl`), and stopped at
+the same refusal.
+
+What it says:
+
+- A stale fact broke nothing. In all four plain-Meko cells the agent asked memory, got the outdated port, and still
+  read the repository: every `smoke.sh` takes the port from the settings file when it runs. On a repository this
+  small, reading the source costs an agent nothing, so memory is not what it relies on.
+- So the check changed no outcome here, and it did not save time or tokens either.
+- In the transcripts every agent of a memory arm stored the new port. With plain Meko that leaves the outdated fact
+  and the new one side by side, both live. With checks the outdated one had become a tombstone before the agent
+  stored the new one. The run did not record what each datapack held afterwards, so this is read from the
+  transcripts, not measured; `measure.py` records it now (`stale_still_served`).
+- One run per cell: nothing here says how much the numbers move between runs.
+
+Not answered: where a stale fact does break a task. Candidates are a repository too large to re-read, a fact that is
+not the content of one file (the result of a command), and an agent asked to answer from memory alone.
 
 ## What is built
 
@@ -125,7 +168,8 @@ instruction files loaded; the measurement has to run them with a clean configura
 
 ## Next
 
-- The three-arm measurement, in a fresh datapack, agents with a clean configuration.
+- The measurement again with cells kept apart inside one datapack (`run_id` on `memory_add` and `memory_search`, not
+  tried yet), the missing cells, several runs per cell, and a task where re-reading the repository is expensive.
 - Nothing links the new fact to the tombstone it replaces; an agent gets both and has to read the statuses.
 
 ## What Meko Cloud did (one run, 24 Dec 2026, MCP server 3.2.4, free plan, one user)
@@ -136,6 +180,8 @@ instruction files loaded; the measurement has to run them with a clean configura
 - `memory_delete_by_id` sent as `codex:still-true` deleted it, although the reference says `agent_id` must match the
   writer. Between two users of one datapack this was not tried.
 - Free plan allowances are one-time: 1,000 conversation turns and 10,000 memory adds. The measurement has to fit.
+- The free plan refused the 11th `datapack_create` (`FREE_TIER_DATAPACK_LIMIT`), and kept refusing after eight
+  datapacks were deleted and only two were left (25 Dec 2026, checked twice, minutes apart).
 - `metadata` has to be a JSON string (a dict is rejected) and `conversation_id` has to be a UUID.
 - `memory_update` sent as another agent id rewrote the text and kept the metadata; `memory_search` still finds the
   rewritten memory. `memory_update` takes no metadata, so the retirement record lives in the text.
