@@ -15,3 +15,5 @@ Coding agents in this repository share facts through one Meko datapack. A shared
   - Probes: `exists PATH`, `missing PATH`, `contains PATH TEXT`, `lacks PATH TEXT`, `run NAME` (a name listed in the
     committed `.stilltrue.json`). Paths are relative to the repository root.
   - Pick the probe that fails the day the fact stops being true. A fact whose probe does not hold now is refused.
+- To share a fact with the whole team, never call `memory_promote` yourself: use
+  `python3 stilltrue.py promote <memory id>` (the id `remember` printed). It refuses a fact whose probe fails now.

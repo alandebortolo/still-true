@@ -16,5 +16,8 @@ def call(name, /, **args):  # positional-only: datapack_create has an argument c
     })
     raw = urllib.request.urlopen(req, timeout=60).read().decode()
     data = next(line[6:] for line in raw.splitlines() if line.startswith("data: "))
-    text = json.loads(data)["result"]["content"][0]["text"]
+    result = json.loads(data)["result"]
+    text = result["content"][0]["text"]
+    if result.get("isError"):  # a missing argument comes back as plain text: it must not pass for an answer
+        raise RuntimeError(f"{name}: {text}")
     return json.loads(text) if text.lstrip()[:1] in "{[" else text

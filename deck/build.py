@@ -175,8 +175,8 @@ text(s, 0.7, 1.7, 11.9, 5, [
     "memories by hand after each commit was not run.",
     "Two tasks, both a port in a one-line setting, written by the author of the tool. Two runs per cell.",
     "The agent took the new port from the diff quoted in the tombstone. Nothing checks that value again.",
-    "One Meko user with two agent ids. A promoted fact is out of reach: update and delete answer "
-    "memory_is_promoted, so the check works on a fact before promotion only.",
+    "One Meko user with two agent ids. A promoted fact cannot be changed over MCP: its tombstone is promoted "
+    "next to it, and the outdated row stays. context_search returned no promoted fact (4 of 4 questions).",
 ], size=20, gap=16)
 
 # 8
@@ -191,7 +191,7 @@ text(s, 0.7, 4.75, 11.9, 0.5, "Found while building (Meko Cloud, MCP server 3.2.
 code(s, 0.7, 5.25, 11.9, 1.45, [
     "memory_update takes no metadata: the retirement record has to live in the text",
     "memory_delete_by_id sent as another agent_id deleted the memory (the reference says it must match)",
-    "a promoted memory is not mutable over MCP, and promotion drops the metadata, so the probe is lost",
+    "promotion drops the metadata and locks the memory: promote writes the probe into the text first",
 ], size=13)
 
 # 9
@@ -204,7 +204,7 @@ text(s, 0.7, 1.7, 11.9, 3.6, [
     "The hook cannot block a commit.",
 ], size=20, gap=12)
 text(s, 0.7, 5.35, 11.9, 1.4, [
-    "25 tests. Removing any one of six of these rules makes the suite fail.",
+    "31 tests. Removing any one of six of these rules makes the suite fail.",
     [("Not handled: run trusts whatever the allowed command reads; text matching is literal; the quoted hunk "
       "puts up to six changed lines of a tracked file into the datapack.", MUTED, False)],
 ], size=16, gap=8)
@@ -217,7 +217,7 @@ code(s, 0.7, 1.7, 11.9, 2.95, [
     "python3 stilltrue.py recall \"which port does the dev server use\" .",
     "python3 stilltrue.py hook .          # sweep after every commit",
     "./demo.sh                            # the two-repository run of slide 5",
-    "python3 -m unittest test_stilltrue   # 25 tests",
+    "python3 -m unittest test_stilltrue   # 31 tests",
 ], size=13)
 text(s, 0.7, 4.95, 11.9, 1.8, [
     "Two Python files, standard library only, no MCP server of ours. AGENT_INSTRUCTIONS.md is the whole wiring for "

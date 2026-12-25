@@ -1,7 +1,7 @@
 # Still True
 
 ContextCon: Remember Everything (YugabyteDB / HackerEarth), theme 1, "One Memory, Every Coding Agent".
-Status: the probe engine, `remember`, `recall` and `sweep` are built and tested (`stilltrue.py`, 25 tests). Claude
+Status: the probe engine, `remember`, `recall`, `sweep` and `promote` are built and tested (`stilltrue.py`, 31 tests). Claude
 Code and Codex ran the whole loop on one Meko Cloud datapack, across two repositories with the `post-commit` hook
 installed (`./demo.sh`, transcript below). Two measurements:
 inside the repository the fact is about, the check changed no outcome (13 cells). From another repository, plain
@@ -13,7 +13,8 @@ one (8 of 8).
 Shared memory spreads what one agent learned to every agent. It spreads a fact that stopped being true just as well:
 the port that moved, the flag that was renamed, the decision that was reversed. In Meko a promoted memory that has gone
 stale stays until an owner or maintainer deletes it by hand (docs, "Promote and share"). Over MCP it cannot be
-changed at all, and this tool does not reach it either (see "Promoted memories").
+changed at all. Still True checks a fact before it is promoted and, when a promoted fact goes stale, promotes its
+tombstone next to it (see "Promoted memories").
 
 ## Idea
 
@@ -133,6 +134,7 @@ python3 -m unittest test_stilltrue
 export MEKO_API_KEY=...   STILLTRUE_AGENT=claude_code:myrepo
 python3 stilltrue.py remember "The dev server listens on port 3000." "contains config.env PORT=3000" /path/to/repo
 python3 stilltrue.py recall "which port does the dev server use" /path/to/repo
+python3 stilltrue.py promote <memory id> /path/to/repo   # to the knowledge base, only while the probe holds
 python3 stilltrue.py sweep /path/to/repo      # check every live fact of this repository, retire the disproved ones
 python3 stilltrue.py hook /path/to/repo       # run that sweep after every commit
 ```
@@ -273,8 +275,8 @@ instruction files loaded; the measurement has to run them with a clean configura
 
 ## Next
 
-- Promoted facts. Check the probe before `memory_promote`, and write the retirement as a new promoted memory, since
-  the outdated one cannot be changed over MCP (see "Promoted memories").
+- Promoted facts between two users of one datapack, and through `context_search`, which never returned a promoted
+  fact in this account (see "Promoted memories").
 - The cross-repository measurement with an arm where someone deletes outdated memories by hand, with facts that are
   not ports, and with more runs per cell. The five cells the first measurement never ran. (`run_id` did not keep
   cells apart on the first try, 25 Dec 2026: a search with a `run_id` that is not a UUID is an error, and with a UUID
@@ -309,11 +311,35 @@ A fact was stored with a probe and then promoted with `memory_promote`. After th
 - `context_search` asked "which port does the billing service use" returned an empty knowledge base bucket, twice
   within about a minute of the promotion. `knowledgebase_search` asked "billing service port 8081" found the fact.
 
-What this means for Still True: it reaches a fact only before promotion. `recall` and `sweep` do not see a promoted
-fact, and no agent can retire one over MCP today. Every run in this README is one Meko user with two agent ids. The
-tool reference says `memory_search` returns the caller's own memories and that promotion is how a memory reaches the
-other members of a datapack; between two users nothing was tried. The test fact is still promoted in the default
-datapack of the test account ("Promote test R1319"): it can only be removed in the Cloud UI.
+What this means for Still True: `memory_search` does not see a promoted fact, and no agent can change one over MCP
+today. Every run in this README is one Meko user with two agent ids. The tool reference says `memory_search` returns
+the caller's own memories and that promotion is how a memory reaches the other members of a datapack; between two
+users nothing was tried. The test fact "Promote test R1319" is still promoted in the default datapack of the test
+account: it can only be removed in the Cloud UI.
+
+### What Still True does about a promoted fact (one run, 25 Dec 2026, one user)
+
+- `stilltrue.py promote <memory id>` promotes a fact only while its probe holds. A fact stored as "port 7500" was
+  refused after a commit moved the port: `probe is false now (contains ledger.env LEDGER_PORT=7500); not promoted`.
+- Promotion drops the metadata, so `promote` first writes the probe at the end of the text:
+  `... port 7410 in development. [still-true: contains ledger.env LEDGER_PORT=7410 | repo b6145ac0d717]`.
+- `recall` also asks `knowledgebase_search` and reads the probe from that text: the promoted fact came back as
+  `true`, written by `claude_code` and read by `codex`.
+- After a commit moved the port, `sweep` could not change the promoted fact, so it stored the tombstone as a new
+  memory and promoted it. A second `sweep` wrote nothing. `recall` then returned the tombstone and left the outdated
+  row out.
+- An agent that does not use Still True and calls `knowledgebase_search` gets both rows, the outdated fact and its
+  tombstone, with the same rerank score (0.999). The outdated row is still there until someone deletes it in the
+  Cloud UI.
+- `context_search` returned an empty knowledge base bucket for this fact too (two more questions, so four of four
+  in this account). An agent that only calls `context_search` saw neither the promoted fact nor its tombstone.
+- `memory_promote` and `knowledgebase_search` need a `conversation_id`, and `knowledgebase_search` a `datapack_id`.
+  Without them the server answers with a validation message as plain text. `meko.call` used to hand that text back
+  as if it were the answer, and the first `promote` run reported success without promoting anything. It raises now.
+
+One run in a new one-file repository, on the default datapack of the test account. The refusal of a
+fact whose probe already fails, the tag, the single tombstone and the other-repository case are also unit tests
+(`PromoteTest`, 6 tests; four rules were removed one at a time and each removal made a test fail).
 
 ## Risks to settle first
 

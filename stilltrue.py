@@ -11,6 +11,7 @@ the argv the repository itself lists under NAME in a committed .stilltrue.json.
 import functools
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -141,32 +142,93 @@ def _retire(m_id, text, probe, head, repo, call, who):
     return text
 
 
+# Promotion drops the metadata, so a promoted fact carries its probe at the end of the text.
+TAG = re.compile(r" \[still-true: (.+) \| repo ([0-9a-f]{12})\]$")
+
+
+def promote(memory_id, repo=".", *, call, conversation_id, agent_id):
+    """Promote a fact to the knowledge base of the datapack. Refused unless its probe holds now.
+
+    A promoted memory cannot be updated or deleted over MCP, so this is the last moment the fact can be
+    stopped, and the probe is written into the text first: that is all a later check will have.
+    """
+    who = dict(conversation_id=conversation_id, agent_id=agent_id)
+    m = call("memory_get_by_id", memory_id=memory_id, **who)
+    meta, here = m.get("metadata") or {}, repo_id(repo)
+    probe = meta.get("still_true")
+    if not probe or meta.get("repo") != here:
+        raise ValueError(f"memory {memory_id} has no probe for this repository; not promoted")
+    now = check(probe, repo)
+    if now.verdict != "true":
+        raise ValueError(f"probe is {now.verdict} now ({now.reason}); not promoted")
+    text = f"{m['memory']} [still-true: {probe} | repo {here[:12]}]"
+    call("memory_update", memory_id=memory_id, text=text, **who)
+    got = call("memory_promote", memory_ids=[memory_id], **who)
+    if memory_id not in got["inserted_ids"]:
+        raise ValueError(f"Meko did not promote {memory_id}: {got}")
+    return {"id": memory_id, "text": text}
+
+
+def _promoted(call, who):
+    rows, page = [], 1
+    while True:
+        got = call("memory_get_all", promoted=True, page=page, page_size=100, **who)
+        rows += got["promoted_memories"]
+        if page >= got.get("total_pages", 1):
+            return rows
+        page += 1
+
+
+def _retire_promoted(text, probe, head, repo, call, who, rows=None):
+    """The outdated promoted memory cannot be changed, so the correction is a second promoted memory: the
+    tombstone. Returns (tombstone, written now); nothing is written when a tombstone already quotes the fact."""
+    for r in _promoted(call, who) if rows is None else rows:
+        if r["data"].startswith(RETIRED) and text in r["data"]:
+            return r["data"], False
+    stone = _tombstone(repo, head, probe, text)
+    new = call("memory_add", text=stone, **who)
+    call("memory_promote", memory_ids=[new["results"][0]["id"]], **who)
+    return stone, True
+
+
+def _status(text, probe, same_repo, repo, retire):
+    """(status, text) of one hit. `retire(now)` writes the tombstone and returns its text."""
+    if text.startswith(RETIRED):
+        return "retired", text
+    if not probe:
+        return "unchecked", text
+    if not same_repo:
+        return "elsewhere", text  # the probe would fail here and retire a fact that is true where it belongs
+    now = check(probe, repo)
+    return ("retired", retire(now)) if now.retire else (now.verdict, text)
+
+
 def recall(query, repo=".", *, call, conversation_id, agent_id, limit=5):
-    """Search shared memory and check each hit against the repo before handing it over.
+    """Search shared memory and the knowledge base, and check each hit against the repo before handing it over.
 
     status: true | false (here only, uncommitted edit) | unknown | unchecked (no probe) | retired |
     elsewhere (a fact of another repository: its probe cannot run here, so it is neither checked nor retired).
     A fact disproved at a committed state is rewritten in place as a tombstone naming the probe and
     the commit, so every agent sees why it was retired. Meko keeps the metadata on update.
+    A promoted fact cannot be rewritten: its tombstone is promoted next to it and returned in its place.
     """
     who = dict(conversation_id=conversation_id, agent_id=agent_id)
-    found = call("memory_search", query=query, limit=limit, **who)
     out, here = [], repo_id(repo)
-    for m in found["results"]:
+    for m in call("memory_search", query=query, limit=limit, **who)["results"]:
         meta = m.get("metadata") or {}
-        text, probe = m["memory"], meta.get("still_true")
-        if text.startswith(RETIRED):
-            status = "retired"
-        elif not probe:
-            status = "unchecked"
-        elif meta.get("repo") != here:
-            status = "elsewhere"  # the probe would fail here and retire a fact that is true where it belongs
-        else:
-            now = check(probe, repo)
-            status = now.verdict
-            if now.retire:
-                status, text = "retired", _retire(m["id"], text, probe, now.head, repo, call, who)
+        probe = meta.get("still_true")
+        status, text = _status(m["memory"], probe, meta.get("repo") == here, repo,
+                               lambda now: _retire(m["id"], m["memory"], probe, now.head, repo, call, who))
         out.append({"status": status, "text": text, "probe": probe, "by": m.get("agent_id"), "id": m["id"]})
+    # shortcut: the tag is read from the chunk, so a fact long enough to be split in chunks shows as unchecked
+    for hit in call("knowledgebase_search", query=query, limit=limit, **who)["results"]:
+        tag, src = TAG.search(hit["chunk_text"]), hit.get("metadata_filters") or {}
+        probe = tag and tag[1]
+        status, text = _status(hit["chunk_text"], probe, bool(tag) and tag[2] == here[:12], repo,
+                               lambda now: _retire_promoted(hit["chunk_text"], probe, now.head, repo, call, who)[0])
+        if all(o["text"] != text for o in out):  # the outdated row and its tombstone both match: one answer
+            out.append({"status": status, "text": text, "probe": probe, "by": src.get("agent_id"),
+                        "id": src.get("memory_id"), "promoted": True})
     return out
 
 
@@ -192,8 +254,19 @@ def sweep(repo=".", *, call, conversation_id, agent_id):
             if now.retire:
                 out.append({"id": m["id"], "text": _retire(m["id"], m["data"], probe, now.head, repo, call, who)})
         if page >= got.get("total_pages", 1):
-            return out
+            break
         page += 1
+    rows = _promoted(call, who)
+    for r in rows:
+        tag = TAG.search(r["data"])
+        if r["data"].startswith(RETIRED) or not tag or tag[2] != here[:12]:
+            continue
+        now = check(tag[1], repo)
+        if now.retire:
+            text, written = _retire_promoted(r["data"], tag[1], now.head, repo, call, who, rows)
+            if written:
+                out.append({"id": r["id"], "text": text})
+    return out
 
 
 def install_hook(repo="."):
@@ -213,11 +286,13 @@ USAGE = """usage: stilltrue.py '<probe>' [repo]
 
        stilltrue.py remember '<fact>' '<probe>' [repo]
        stilltrue.py recall '<question>' [repo]
+       stilltrue.py promote <memory id> [repo]   (to the knowledge base, only while the probe holds)
        stilltrue.py sweep [repo]          (post-commit hook or CI of the repository the facts are about)
        stilltrue.py hook [repo]           (install that post-commit hook)
 remember/recall/sweep need MEKO_API_KEY; STILLTRUE_AGENT names the agent (default cli:still-true);
 STILLTRUE_DATAPACK picks a datapack other than the default of the key."""
-VERBS = {"remember": (remember, (2, 3)), "recall": (recall, (1, 2)), "sweep": (sweep, (0, 1))}
+VERBS = {"remember": (remember, (2, 3)), "recall": (recall, (1, 2)), "sweep": (sweep, (0, 1)),
+         "promote": (promote, (1, 2))}
 
 if __name__ == "__main__":
     verb, n = (sys.argv[1], len(sys.argv) - 2) if len(sys.argv) > 1 else ("", 0)
@@ -230,10 +305,12 @@ if __name__ == "__main__":
 
         import meko
 
-        pack = os.environ.get("STILLTRUE_DATAPACK")  # default: the datapack of the API key
-        who = dict(call=functools.partial(meko.call, datapack_id=pack) if pack else meko.call,
-                   conversation_id=str(uuid.uuid4()),  # Meko wants a UUID here
+        who = dict(conversation_id=str(uuid.uuid4()),  # Meko wants a UUID here
                    agent_id=os.environ.get("STILLTRUE_AGENT", "cli:still-true"))
+        # knowledgebase_search has no default datapack, so the datapack of the API key is looked up
+        pack = (os.environ.get("STILLTRUE_DATAPACK")
+                or meko.call("memory_get_all", page=1, page_size=1, **who)["criteria"]["datapack_id"])
+        who["call"] = functools.partial(meko.call, datapack_id=pack)
         try:
             print(json.dumps(VERBS[verb][0](*sys.argv[2:], **who), indent=1))
         except ValueError as e:
