@@ -1,7 +1,7 @@
 # Still True
 
 ContextCon: Remember Everything (YugabyteDB / HackerEarth), theme 1, "One Memory, Every Coding Agent".
-Status: the probe engine, `remember`, `recall` and `sweep` are built and tested (`stilltrue.py`, 24 tests). Claude
+Status: the probe engine, `remember`, `recall` and `sweep` are built and tested (`stilltrue.py`, 25 tests). Claude
 Code and Codex ran the whole loop on one Meko Cloud datapack, across two repositories with the `post-commit` hook
 installed (`./demo.sh`, transcript below). Two measurements:
 inside the repository the fact is about, the check changed no outcome (13 cells). From another repository, plain
@@ -303,7 +303,7 @@ instruction files loaded; the measurement has to run them with a clean configura
 ## Submission checklist (17 Jan 2027, 14:30 BRT on HackerEarth; the landing page says 23:59 PT)
 
 - [ ] Demo video under 5 minutes
-- [ ] Presentation
+- [x] Presentation: `deck/still-true.pdf`, 10 slides, rebuilt by `deck/build.py` (python-pptx, then LibreOffice)
 - [ ] Demo link (`./demo.sh` runs; nothing hosted yet)
 - [ ] Public repository with setup instructions
 - [ ] Meko: conversations, memory, learnings, knowledge base, artifacts, traces (30% of the score)
