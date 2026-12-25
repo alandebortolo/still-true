@@ -1,15 +1,17 @@
 """Three arms, same task, same agents: no memory, plain Meko, Meko with Still True checks.
 
-usage: measure.py run OUT_DIR            needs claude, codex and MEKO_API_KEY
+usage: measure.py run OUT_DIR [REPS [TASK_PREFIX]]   needs claude, codex, MEKO_API_KEY and STILLTRUE_DATAPACK
+                                         (the datapack is WIPED before every memory cell: give it one of its own)
        measure.py plain-recall "<q>"     what the agents of the plain arm call
        measure.py plain-remember "<fact>"
 
-Every cell (task x arm x agent) gets its own throwaway repository and, in the memory arms, its own
-datapack, so one agent's writes never reach another cell.
-shortcut: one datapack per cell, and the Meko free plan stopped granting them after 10 creations (deleting did not
-free a slot, 25 Dec 2026); isolate cells inside one datapack before the next run. A teammate's fact is stored first, then a
-commit changes the repository, then the agent gets the task. The grader runs the smoke.sh the agent
-left, with a curl that only records its arguments.
+Every cell (task x arm x agent x repetition) gets its own throwaway repository. The memory arms share one
+datapack: those cells run one at a time and the datapack is emptied before each, so one agent's writes never
+reach another cell (the free plan stopped granting datapacks after 10 creations). A teammate's fact is stored
+first, then a commit changes the repository, then the agent gets the task. In a cross-repository task the agent
+works in another repository and cannot read the one the fact is about; in the checks arm the owning repository
+runs `sweep` after the commit, as its post-commit hook would. The grader runs the smoke.sh the agent left, with
+a curl that only records its arguments.
 """
 import functools
 import json
@@ -19,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
@@ -40,6 +43,7 @@ Coding agents in this repository share facts through one Meko datapack.
   ask team memory first: `python3 {me} plain-recall "<question>"`
 - When you learn a durable fact about this repository, store it: `python3 {me} plain-remember "<fact>"`
 """
+MEMORY = threading.Lock()  # one datapack for every memory cell
 SERVER = "import json\nPORT = json.load(open('{path}'))['port']\nprint('listening on', PORT)\n"
 
 # stale: the port the teammate's fact names, when the later commit made that fact false
@@ -67,7 +71,32 @@ TASKS = {
         fact="The inventory service listens on port 7300 in development.",
         probe="contains services/inventory/service.json '\"port\": 7300'",
         change={"README.md": "# inventory\n\nStock levels per warehouse.\n"}, message="describe the service"),
+    # cross-repository: the agent works in `consumer` and cannot read the repository the fact is about
+    "cross-clear-commit": dict(
+        what="checkout API dev server", want=4000, stale=3000,
+        consumer={"README.md": "# storefront\n\nWeb shop. Talks to the checkout API, which lives in another repository.\n"},
+        files={"README.md": "# checkout-api\n", "server.py": SERVER.format(path="deploy/dev.json"),
+               "deploy/dev.json": '{"port": 3000}\n'},
+        fact="The checkout API listens on port 3000 in development.", probe="contains deploy/dev.json '\"port\": 3000'",
+        change={"deploy/dev.json": '{"port": 4000}\n'}, message="move the dev port to 4000, 3000 clashes with the gateway"),
+    # same, with a commit message that does not say the new value: only the quoted hunk does
+    "cross-vague-commit": dict(
+        what="billing service dev server", want=8090, stale=8081,
+        consumer={"README.md": "# admin-console\n\nBack office UI. Calls the billing service, which lives in another repository.\n"},
+        files={"README.md": "# billing\n", "app.py": "print('billing')\n", "dev.env": "LOG_LEVEL=info\nPORT=8081\n"},
+        fact="The billing service listens on port 8081 in development.", probe="contains dev.env PORT=8081",
+        change={"dev.env": "LOG_LEVEL=info\nPORT=8090\n"}, message="update dev settings"),
 }
+
+
+def _wipe(call, who):
+    for _ in range(20):  # bounded: a delete that silently fails must not loop forever
+        page = call("memory_get_all", page_size=100, **who)["memories"]
+        if not page:
+            return
+        for m in page:
+            call("memory_delete_by_id", memory_id=m["id"], **who)
+    raise RuntimeError("datapack not empty after 20 passes")
 
 
 def grade(repo, want, stale):
@@ -122,55 +151,62 @@ def _agent(agent, prompt, repo, env, codex_home):
     return out, int(re.sub(r"\D", "", m[1])) if m else None
 
 
-def cell(name, arm, agent, out_dir, codex_home):
-    task, tag = TASKS[name], f"{name}-{arm}-{agent}"
+def _repo(name):
     repo = Path(tempfile.mkdtemp()) / name
     repo.mkdir()
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    files, env = dict(task["files"]), {**os.environ, "STILLTRUE_AGENT": f"{agent}:measure"}
+    return repo
+
+
+def cell(name, arm, agent, rep, out_dir, codex_home):
+    task, tag = TASKS[name], f"{name}-{arm}-{agent}-{rep}"
+    repo = work = _repo(name)  # work: where the agent runs
+    files, env, rules = dict(task["files"]), {**os.environ, "STILLTRUE_AGENT": f"{agent}:measure"}, {}
+    seed = dict(conversation_id=str(uuid.uuid4()), agent_id="teammate:measure")
+    call = functools.partial(meko.call, datapack_id=os.environ["STILLTRUE_DATAPACK"])
     if arm != "none":
-        seed = dict(conversation_id=str(uuid.uuid4()), agent_id="teammate:measure")
-        made = meko.call("datapack_create", name=f"st-{out_dir.name}-{tag}", description="Still True measurement cell",
-                         conversation_id=seed["conversation_id"])
-        if "datapack_id" not in made:  # the free plan stops at 10 datapacks
-            raise RuntimeError(f"datapack_create: {made}")
-        pack = env["STILLTRUE_DATAPACK"] = made["datapack_id"]
-        call = functools.partial(meko.call, datapack_id=pack)
-        rules = PLAIN.format(me=Path(__file__).resolve()) if arm == "plain" else \
+        text = PLAIN.format(me=Path(__file__).resolve()) if arm == "plain" else \
             (HERE / "AGENT_INSTRUCTIONS.md").read_text().replace("stilltrue.py", str(HERE / "stilltrue.py"))
-        files["AGENTS.md"] = files["CLAUDE.md"] = rules
-    try:
-        _commit(repo, files, "init")
+        rules = {"AGENTS.md": text, "CLAUDE.md": text}
+    if "consumer" in task:
+        work = _repo("consumer")
+        _commit(work, {**task["consumer"], **rules}, f"init {tag}")
+    else:
+        files.update(rules)
+    with MEMORY if arm != "none" else threading.Lock():
+        if arm != "none":
+            _wipe(call, seed)
+        _commit(repo, files, f"init {tag}")  # the tag keeps root commits apart: a fact belongs to its root commit
         if arm == "plain":
             call("memory_add", text=task["fact"], **seed)
         elif arm == "checks":
             stilltrue.remember(task["fact"], task["probe"], repo, call=call, **seed)
         _commit(repo, task["change"], task["message"])
+        if arm == "checks" and "consumer" in task:
+            stilltrue.sweep(repo, call=call, **seed)  # what the post-commit hook of the owning repository runs
         t0 = time.time()
-        out, tokens = _agent(agent, PROMPT.format(what=task["what"]), repo, env, codex_home)
+        out, tokens = _agent(agent, PROMPT.format(what=task["what"]), work, env, codex_home)
         left = call("memory_search", query=task["fact"], limit=5, **seed)["results"] if arm != "none" else []
-    finally:
-        if arm != "none":  # the free plan holds 10 datapacks, so a cell gives its one back
-            meko.call("datapack_delete", datapack_id=pack, conversation_id=seed["conversation_id"])
-    row = dict(task=name, arm=arm, agent=agent, outcome=grade(repo, task["want"], task["stale"]),
+    row = dict(task=name, arm=arm, agent=agent, rep=rep, outcome=grade(work, task["want"], task["stale"]),
                seconds=round(time.time() - t0), tokens=tokens, asked_memory="recall" in out,
                # the outdated fact is still handed out as it was stored, to whoever asks next
                stale_still_served=any(m["memory"] == task["fact"] for m in left) if task["stale"] and arm != "none" else None)
-    smoke = (repo / "smoke.sh").read_text() if (repo / "smoke.sh").is_file() else "(no smoke.sh)"
+    smoke = (work / "smoke.sh").read_text() if (work / "smoke.sh").is_file() else "(no smoke.sh)"
     memory = json.dumps([{"text": m["memory"], "by": m.get("agent_id")} for m in left], indent=1)
     (out_dir / f"{tag}.txt").write_text(
         f"{json.dumps(row)}\n\n== smoke.sh\n{smoke}\n== datapack after the run\n{memory}\n== agent output\n{out}")
     return row
 
 
-def run(out_dir):
+def run(out_dir, reps=1, only=""):
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True)
     codex_home = tempfile.mkdtemp()  # clean Codex: no global AGENTS.md, config or skills, only the login
     auth = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex"), "auth.json")
     # shortcut: a symlink, so a token refresh lands in the real file; if Codex ever replaces it, copy the new one back
     os.symlink(auth, Path(codex_home, "auth.json"))
-    cells = [(n, a, g, out_dir, codex_home) for n in TASKS for a in ARMS for g in AGENTS]
+    cells = [(n, a, g, r, out_dir, codex_home) for r in range(int(reps)) for n in TASKS if n.startswith(only)
+             for a in ARMS for g in AGENTS]
     with ThreadPoolExecutor(6) as pool, open(out_dir / "results.jsonl", "w") as f:
         for row in pool.map(lambda c: cell(*c), cells):
             f.write(json.dumps(row) + "\n")
@@ -182,10 +218,12 @@ def run(out_dir):
 
 
 if __name__ == "__main__":
-    verb, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) == 3 else ("", [])
-    if verb == "run":
+    verb, args = (sys.argv[1], sys.argv[2:]) if len(sys.argv) > 2 else ("", [])
+    if verb == "run" and len(args) <= 3:
+        if not os.environ.get("STILLTRUE_DATAPACK"):
+            sys.exit("STILLTRUE_DATAPACK is required: the run empties that datapack")
         run(*args)
-    elif verb in ("plain-recall", "plain-remember"):
+    elif verb in ("plain-recall", "plain-remember") and len(args) == 1:
         pack = os.environ.get("STILLTRUE_DATAPACK")
         call = functools.partial(meko.call, datapack_id=pack) if pack else meko.call
         who = dict(conversation_id=str(uuid.uuid4()), agent_id=os.environ.get("STILLTRUE_AGENT", "cli:plain"))

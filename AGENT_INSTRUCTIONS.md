@@ -7,6 +7,8 @@ Coding agents in this repository share facts through one Meko datapack. A shared
   - `true`: the probe holds right now, use the fact.
   - `retired`: the old value is wrong since the commit named in the text. Read the repository for the current value.
   - `false`: an uncommitted edit of yours contradicts the fact. The team still has the old value.
+  - `elsewhere`: a fact of another repository. Its probe cannot run here; that repository retires it on commit
+    (`stilltrue.py sweep`), so a live one is the current value as far as the team knows.
   - `unknown`, `unchecked`: nobody verified it. Check for yourself.
 - When you learn a durable fact about this repository, or find the value that replaces a retired one, store it:
   `python3 stilltrue.py remember "<fact>" "<probe>"`

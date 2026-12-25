@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from stilltrue import check, recall, remember
+from stilltrue import check, recall, remember, sweep
 
 
 def git(repo, *args):
@@ -117,6 +117,10 @@ class FakeMeko:
                                   "agent_id": a["agent_id"]})
         elif name == "memory_search":
             return {"results": [dict(m) for m in self.memories]}
+        elif name == "memory_get_all":  # the list has the text under "data" and no metadata
+            return {"memories": [{"id": m["id"], "data": m["memory"]} for m in self.memories], "total_pages": 1}
+        elif name == "memory_get_by_id":
+            return dict(self.memories[int(a["memory_id"])])
         elif name == "memory_update":
             self.memories[int(a["memory_id"])]["memory"] = a["text"]
 
@@ -168,7 +172,7 @@ class MemoryTest(RepoCase):
         (got,) = recall("style", self.repo, **self.as_claude)
         self.assertEqual(got["status"], "unchecked")
 
-    def test_fact_of_another_repository_is_neither_shown_nor_retired(self):
+    def test_fact_of_another_repository_is_marked_elsewhere_and_never_retired_there(self):
         remember("Dev server port is 3000", "contains config.env PORT=3000", self.repo, **self.as_claude)
         other = Path(self.tmp.name) / "other"
         other.mkdir()
@@ -176,13 +180,49 @@ class MemoryTest(RepoCase):
         (other / "config.env").write_text("PORT=4000\n")
         git(other, "add", "-A")
         git(other, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "init")
-        self.assertEqual(recall("port", other, **self.as_codex), [])
+        (got,) = recall("port", other, **self.as_codex)  # the probe would fail here: it must not run
+        self.assertEqual((got["status"], got["text"]), ("elsewhere", "Dev server port is 3000"))
         self.assertEqual(self.meko.memories[0]["memory"], "Dev server port is 3000")
         # a teammate's clone is the same repository
         clone = Path(self.tmp.name) / "clone"
         git(self.tmp.name, "clone", "-q", str(self.repo), str(clone))
         (got,) = recall("port", clone, **self.as_codex)
         self.assertEqual(got["status"], "true")
+
+    def test_sweep_retires_the_stale_facts_of_this_repository_and_nothing_else(self):
+        remember("Dev server port is 3000", "contains config.env PORT=3000", self.repo, **self.as_claude)
+        remember("There is a config.env", "exists config.env", self.repo, **self.as_claude)
+        self.meko("memory_add", text="We prefer tabs", agent_id="codex:t")
+        self.meko("memory_add", text="Other repo fact", agent_id="codex:t",
+                  metadata='{"still_true": "exists nope", "repo": "another-root-commit"}')
+        self.assertEqual(sweep(self.repo, **self.as_codex), [])  # nothing changed yet
+        (self.repo / "config.env").write_text("PORT=4000\n")
+        git(self.repo, "commit", "-qam", "move port")
+        (gone,) = sweep(self.repo, **self.as_codex)
+        self.assertIn("Dev server port is 3000", gone["text"])
+        texts = [m["memory"] for m in self.meko.memories]
+        self.assertTrue(texts[0].startswith("RETIRED at "))
+        self.assertEqual(texts[1:], ["There is a config.env", "We prefer tabs", "Other repo fact"])
+        self.assertEqual(sweep(self.repo, **self.as_codex), [])  # a tombstone is not swept again
+
+    def test_tombstone_quotes_only_the_hunk_that_removed_the_probed_text(self):
+        (self.repo / "config.env").write_text("TOKEN_TTL=60\n" + "x\n" * 9 + "PORT=3000\n")
+        git(self.repo, "commit", "-qam", "more settings")
+        remember("Dev server port is 3000", "contains config.env PORT=3000", self.repo, **self.as_claude)
+        (self.repo / "config.env").write_text("TOKEN_TTL=5\n" + "x\n" * 9 + "PORT=4000\n")
+        git(self.repo, "commit", "-qam", "update dev settings")
+        (got,) = recall("port", self.repo, **self.as_codex)
+        for part in ("update dev settings", "-PORT=3000", "+PORT=4000"):
+            self.assertIn(part, got["text"])
+        self.assertNotIn("TOKEN_TTL", got["text"])  # another hunk of the same commit stays in the repository
+
+    def test_tombstone_of_a_probe_without_text_names_the_commit_and_quotes_nothing(self):
+        remember("Settings live in config.env", "exists config.env", self.repo, **self.as_claude)
+        git(self.repo, "mv", "config.env", "settings.env")
+        git(self.repo, "commit", "-qm", "rename the settings file")
+        (got,) = recall("settings", self.repo, **self.as_codex)
+        self.assertIn("rename the settings file", got["text"])
+        self.assertNotIn("PORT", got["text"])
 
 
 class GradeCase(unittest.TestCase):
