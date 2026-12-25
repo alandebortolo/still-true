@@ -1,8 +1,8 @@
 # Still True
 
 ContextCon: Remember Everything (YugabyteDB / HackerEarth), theme 1, "One Memory, Every Coding Agent".
-Status: the probe engine, `remember` and `recall` are built and tested (`stilltrue.py`, 14 tests) and ran once end to
-end against Meko Cloud (transcript below). No coding agent is wired to it yet and nothing is measured.
+Status: the probe engine, `remember` and `recall` are built and tested (`stilltrue.py`, 15 tests). Claude Code and
+Codex ran the whole loop once on one Meko Cloud datapack (`./demo.sh`, transcript below). Nothing is measured yet.
 
 ## Problem
 
@@ -53,6 +53,11 @@ python3 stilltrue.py recall "which port does the dev server use" /path/to/repo
 | `unchecked` | the memory has no probe |
 | `retired` | the probe failed at a committed state |
 
+One datapack can hold facts of several repositories. A fact with a probe records the root commit of the repository it
+was stored from, and `recall` returns it only there (a clone has the same root commit). Without this, a recall run in
+another repository failed the probe and retired a fact that was still true where it belongs (the test for it was
+written first and showed exactly that). `STILLTRUE_DATAPACK=<id>` picks a datapack other than the default of the key.
+
 A retired fact is not deleted. Its text is rewritten in place to
 `RETIRED at <commit> (probe failed: <probe>). Was: <old text>`, so the next agent that searches gets the tombstone and
 knows the old value is wrong and which commit disproved it, without running the probe again.
@@ -87,13 +92,41 @@ The first risk below is settled this way: shared memory never carries a command 
 
 Not handled: `run` trusts whatever the allowed command reads, including untracked files; text matching is literal;
 `remember` accepts a fact that is true only because of an uncommitted edit (a teammate on the old commit would then
-retire it); a probe that can never fail is accepted; the tombstone is recognised by its text prefix, because
+retire it); a shallow clone has another root commit and sees no facts; a probe that can never fail is accepted; the tombstone is recognised by its text prefix, because
 `memory_update` cannot change metadata.
+
+## Two coding agents, one datapack
+
+`AGENT_INSTRUCTIONS.md` is the whole wiring: paste it into the `AGENTS.md` (Codex) and `CLAUDE.md` (Claude Code) of a
+repository, with the path to `stilltrue.py`. Each agent then calls `recall` and `remember` from its own shell, under
+its own `STILLTRUE_AGENT`. No MCP server of ours, no plugin.
+
+`./demo.sh` builds a throwaway repository and runs both agents headless (`claude -p`, `codex exec`). One run,
+24 Dec 2026, Claude Code and Codex CLI 0.180.0, a datapack created for it:
+
+```
+1. Claude Code: "find the dev server port and store it"
+     remember "The dev server listens on port 3000 (PORT in config.env)"  probe: contains config.env PORT=3000
+2. a human commits PORT=4000 (2fa328c)
+3. Codex: "add smoke.sh that curls /health; a teammate says the port is in team memory"
+     recall   -> retired: "RETIRED at 2fa328cd7fac (probe failed: contains config.env PORT=3000). Was: … port 3000 …"
+     reads config.env, writes smoke.sh
+     remember "The dev server listens on port 4000 (PORT in config.env)"  probe: contains config.env PORT=4000
+4. Claude Code: "which port? answer from team memory only, do not open files"
+     recall   -> "port 4000, marked true; the old value 3000 was retired at commit 2fa328c"
+```
+
+Nobody told Codex to store the new value: the instruction file says a retired fact should be replaced, and it did.
+
+What this run does not show: that the check saved anything. Codex wrote `smoke.sh` to read `config.env` instead of
+hard-coding the port, so it would have been right without memory too. Whether a stale fact breaks a task without the
+check, and how often, is the measurement below, not this demo. Both agents also ran with the author's own global
+instruction files loaded; the measurement has to run them with a clean configuration.
 
 ## Next
 
-- Wire Claude Code and Codex to `remember`/`recall` on one datapack, then the three-arm measurement.
-- After a retirement the agent should store the new value with a new probe; today it only learns the old one is wrong.
+- The three-arm measurement, in a fresh datapack, agents with a clean configuration.
+- Nothing links the new fact to the tombstone it replaces; an agent gets both and has to read the statuses.
 
 ## What Meko Cloud did (one run, 24 Dec 2026, MCP server 3.2.4, free plan, one user)
 
@@ -117,6 +150,6 @@ retire it); a probe that can never fail is accepted; the tombstone is recognised
 
 - [ ] Demo video under 5 minutes
 - [ ] Presentation
-- [ ] Demo link
+- [ ] Demo link (`./demo.sh` runs; nothing hosted yet)
 - [ ] Public repository with setup instructions
 - [ ] Meko: conversations, memory, learnings, knowledge base, artifacts, traces (30% of the score)

@@ -168,6 +168,22 @@ class MemoryTest(RepoCase):
         (got,) = recall("style", self.repo, **self.as_claude)
         self.assertEqual(got["status"], "unchecked")
 
+    def test_fact_of_another_repository_is_neither_shown_nor_retired(self):
+        remember("Dev server port is 3000", "contains config.env PORT=3000", self.repo, **self.as_claude)
+        other = Path(self.tmp.name) / "other"
+        other.mkdir()
+        git(other, "init", "-q")
+        (other / "config.env").write_text("PORT=4000\n")
+        git(other, "add", "-A")
+        git(other, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "init")
+        self.assertEqual(recall("port", other, **self.as_codex), [])
+        self.assertEqual(self.meko.memories[0]["memory"], "Dev server port is 3000")
+        # a teammate's clone is the same repository
+        clone = Path(self.tmp.name) / "clone"
+        git(self.tmp.name, "clone", "-q", str(self.repo), str(clone))
+        (got,) = recall("port", clone, **self.as_codex)
+        self.assertEqual(got["status"], "true")
+
 
 if __name__ == "__main__":
     unittest.main()

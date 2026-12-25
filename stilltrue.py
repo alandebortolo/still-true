@@ -8,6 +8,7 @@ File probes see only what git tracks, inside the repository, so every teammate g
 answer and an untracked secret cannot be read through someone else's memory. `run NAME` executes
 the argv the repository itself lists under NAME in a committed .stilltrue.json.
 """
+import functools
 import json
 import os
 import shlex
@@ -96,12 +97,19 @@ def check(probe, repo="."):
 RETIRED = "RETIRED at "
 
 
+def repo_id(repo):
+    """Root commit: the same in every clone, so one datapack can hold facts of several repositories."""
+    # shortcut: a shallow clone has another root and sees no facts; use the remote URL if teams clone shallow
+    return _git(repo, "rev-list", "--max-parents=0", "HEAD").stdout.strip().split("\n")[-1]
+
+
 def remember(text, probe, repo=".", *, call, conversation_id, agent_id):
     """Store a fact with its probe. Refused unless the probe holds now: a check that never held proves nothing."""
     now = check(probe, repo)
     if now.verdict != "true":
         raise ValueError(f"probe is {now.verdict} now ({now.reason}); not stored")
-    meta = json.dumps({"still_true": probe, "head": now.head})  # Meko takes metadata as a JSON string
+    # Meko takes metadata as a JSON string
+    meta = json.dumps({"still_true": probe, "head": now.head, "repo": repo_id(repo)})
     return call("memory_add", text=text, conversation_id=conversation_id, agent_id=agent_id, metadata=meta)
 
 
@@ -109,13 +117,17 @@ def recall(query, repo=".", *, call, conversation_id, agent_id, limit=5):
     """Search shared memory and check each hit against the repo before handing it over.
 
     status: true | false (here only, uncommitted edit) | unknown | unchecked (no probe) | retired.
+    A fact with a probe is returned only in the repository it was stored from (same root commit).
     A fact disproved at a committed state is rewritten in place as a tombstone naming the probe and
     the commit, so every agent sees why it was retired. Meko keeps the metadata on update.
     """
     found = call("memory_search", query=query, conversation_id=conversation_id, agent_id=agent_id, limit=limit)
-    out = []
+    out, here = [], repo_id(repo)
     for m in found["results"]:
-        text, probe = m["memory"], (m.get("metadata") or {}).get("still_true")
+        meta = m.get("metadata") or {}
+        text, probe = m["memory"], meta.get("still_true")
+        if probe and meta.get("repo") != here:
+            continue  # a probe of another repository would fail here and retire a fact that is true there
         if text.startswith(RETIRED):
             status = "retired"
         elif not probe:
@@ -133,7 +145,8 @@ def recall(query, repo=".", *, call, conversation_id, agent_id, limit=5):
 USAGE = """usage: stilltrue.py '<probe>' [repo]
        stilltrue.py remember '<fact>' '<probe>' [repo]
        stilltrue.py recall '<question>' [repo]
-remember/recall need MEKO_API_KEY; STILLTRUE_AGENT names the agent (default cli:still-true)."""
+remember/recall need MEKO_API_KEY; STILLTRUE_AGENT names the agent (default cli:still-true);
+STILLTRUE_DATAPACK picks a datapack other than the default of the key."""
 
 if __name__ == "__main__":
     verb, n = (sys.argv[1], len(sys.argv) - 2) if len(sys.argv) > 1 else ("", 0)
@@ -142,7 +155,9 @@ if __name__ == "__main__":
 
         import meko
 
-        who = dict(call=meko.call, conversation_id=str(uuid.uuid4()),  # Meko wants a UUID here
+        pack = os.environ.get("STILLTRUE_DATAPACK")  # default: the datapack of the API key
+        who = dict(call=functools.partial(meko.call, datapack_id=pack) if pack else meko.call,
+                   conversation_id=str(uuid.uuid4()),  # Meko wants a UUID here
                    agent_id=os.environ.get("STILLTRUE_AGENT", "cli:still-true"))
         try:
             print(json.dumps((remember if verb == "remember" else recall)(*sys.argv[2:], **who), indent=1))

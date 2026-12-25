@@ -6,7 +6,7 @@ import urllib.request
 URL = "https://mcp.mekodata.ai/mcp"
 
 
-def call(name, **args):
+def call(name, /, **args):  # positional-only: datapack_create has an argument called name
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}
     req = urllib.request.Request(URL, json.dumps(body).encode(), {
         "Authorization": "Bearer " + os.environ["MEKO_API_KEY"],
