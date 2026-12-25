@@ -1,8 +1,8 @@
 # Still True
 
 ContextCon: Remember Everything (YugabyteDB / HackerEarth), theme 1, "One Memory, Every Coding Agent".
-Status: the probe engine is built and tested (`stilltrue.py`, 9 tests). The Meko round trip was tried once by hand
-(below). `remember` and `recall` are not built and nothing is measured.
+Status: the probe engine, `remember` and `recall` are built and tested (`stilltrue.py`, 14 tests) and ran once end to
+end against Meko Cloud (transcript below). No coding agent is wired to it yet and nothing is measured.
 
 ## Problem
 
@@ -36,6 +36,36 @@ including the ones where checks did not help.
 ```sh
 python3 stilltrue.py "contains config.env PORT=3000" /path/to/repo   # exit 0 true, 1 false, 2 unknown
 python3 -m unittest test_stilltrue
+
+export MEKO_API_KEY=...   STILLTRUE_AGENT=claude_code:myrepo
+python3 stilltrue.py remember "The dev server listens on port 3000." "contains config.env PORT=3000" /path/to/repo
+python3 stilltrue.py recall "which port does the dev server use" /path/to/repo
+```
+
+`remember` stores the fact in Meko with the probe in metadata, and refuses a fact whose probe does not hold right now.
+`recall` searches Meko and checks every hit against the repository before handing it over:
+
+| status | meaning |
+| --- | --- |
+| `true` | the probe holds, use the fact |
+| `false` | the probe fails only because of an uncommitted edit here; the shared fact is kept |
+| `unknown` | the probe could not be decided; the fact is kept and flagged |
+| `unchecked` | the memory has no probe |
+| `retired` | the probe failed at a committed state |
+
+A retired fact is not deleted. Its text is rewritten in place to
+`RETIRED at <commit> (probe failed: <probe>). Was: <old text>`, so the next agent that searches gets the tombstone and
+knows the old value is wrong and which commit disproved it, without running the probe again.
+
+One run against Meko Cloud, 24 Dec 2026, two agent ids, a throwaway repo:
+
+```
+1. claude_code remembers "…listens on port 3000." (HEAD 82892a950ec6)        -> stored
+1b. remember "…port 9999." with "contains config.env PORT=9999"              -> refused, exit 1
+2. codex recalls, repo unchanged                                              -> true
+3. codex recalls, config.env edited to PORT=4000, not committed               -> false, memory untouched
+4. codex recalls after the commit (HEAD 9b6598e00347)                         -> retired, tombstone written
+5. claude_code recalls                                                        -> retired, same tombstone
 ```
 
 The first risk below is settled this way: shared memory never carries a command line. It carries a probe.
@@ -55,12 +85,15 @@ The first risk below is settled this way: shared memory never carries a command 
 - Each of these rules has a test, and removing any one of six of them makes the suite fail (checked by hand,
   24 Dec 2026).
 
-Not handled: `run` trusts whatever the allowed command reads, including untracked files; text matching is literal.
+Not handled: `run` trusts whatever the allowed command reads, including untracked files; text matching is literal;
+`remember` accepts a fact that is true only because of an uncommitted edit (a teammate on the old commit would then
+retire it); a probe that can never fail is accepted; the tombstone is recognised by its text prefix, because
+`memory_update` cannot change metadata.
 
 ## Next
 
-- `remember` and `recall` commands on top of the engine and `meko.py`, then the three-arm measurement.
-- Retirement has to leave a record of the probe and the commit that disproved the fact. Deleting leaves none.
+- Wire Claude Code and Codex to `remember`/`recall` on one datapack, then the three-arm measurement.
+- After a retirement the agent should store the new value with a new probe; today it only learns the old one is wrong.
 
 ## What Meko Cloud did (one run, 24 Dec 2026, MCP server 3.2.4, free plan, one user)
 
@@ -70,6 +103,9 @@ Not handled: `run` trusts whatever the allowed command reads, including untracke
 - `memory_delete_by_id` sent as `codex:still-true` deleted it, although the reference says `agent_id` must match the
   writer. Between two users of one datapack this was not tried.
 - Free plan allowances are one-time: 1,000 conversation turns and 10,000 memory adds. The measurement has to fit.
+- `metadata` has to be a JSON string (a dict is rejected) and `conversation_id` has to be a UUID.
+- `memory_update` sent as another agent id rewrote the text and kept the metadata; `memory_search` still finds the
+  rewritten memory. `memory_update` takes no metadata, so the retirement record lives in the text.
 
 ## Risks to settle first
 

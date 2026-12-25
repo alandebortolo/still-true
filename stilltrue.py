@@ -93,9 +93,65 @@ def check(probe, repo="."):
     return Result("false", probe, retire=committed, head=head)
 
 
+RETIRED = "RETIRED at "
+
+
+def remember(text, probe, repo=".", *, call, conversation_id, agent_id):
+    """Store a fact with its probe. Refused unless the probe holds now: a check that never held proves nothing."""
+    now = check(probe, repo)
+    if now.verdict != "true":
+        raise ValueError(f"probe is {now.verdict} now ({now.reason}); not stored")
+    meta = json.dumps({"still_true": probe, "head": now.head})  # Meko takes metadata as a JSON string
+    return call("memory_add", text=text, conversation_id=conversation_id, agent_id=agent_id, metadata=meta)
+
+
+def recall(query, repo=".", *, call, conversation_id, agent_id, limit=5):
+    """Search shared memory and check each hit against the repo before handing it over.
+
+    status: true | false (here only, uncommitted edit) | unknown | unchecked (no probe) | retired.
+    A fact disproved at a committed state is rewritten in place as a tombstone naming the probe and
+    the commit, so every agent sees why it was retired. Meko keeps the metadata on update.
+    """
+    found = call("memory_search", query=query, conversation_id=conversation_id, agent_id=agent_id, limit=limit)
+    out = []
+    for m in found["results"]:
+        text, probe = m["memory"], (m.get("metadata") or {}).get("still_true")
+        if text.startswith(RETIRED):
+            status = "retired"
+        elif not probe:
+            status = "unchecked"
+        else:
+            now = check(probe, repo)
+            status = now.verdict
+            if now.retire:
+                status, text = "retired", f"{RETIRED}{now.head[:12]} (probe failed: {probe}). Was: {text}"
+                call("memory_update", memory_id=m["id"], text=text, conversation_id=conversation_id, agent_id=agent_id)
+        out.append({"status": status, "text": text, "probe": probe, "by": m.get("agent_id"), "id": m["id"]})
+    return out
+
+
+USAGE = """usage: stilltrue.py '<probe>' [repo]
+       stilltrue.py remember '<fact>' '<probe>' [repo]
+       stilltrue.py recall '<question>' [repo]
+remember/recall need MEKO_API_KEY; STILLTRUE_AGENT names the agent (default cli:still-true)."""
+
 if __name__ == "__main__":
-    if len(sys.argv) not in (2, 3):
-        sys.exit("usage: stilltrue.py '<probe>' [repo]")
-    result = check(*sys.argv[1:])
-    print(json.dumps(asdict(result)))
-    sys.exit({"true": 0, "false": 1}.get(result.verdict, 2))
+    verb, n = (sys.argv[1], len(sys.argv) - 2) if len(sys.argv) > 1 else ("", 0)
+    if verb in ("remember", "recall") and n in ((2, 3) if verb == "remember" else (1, 2)):
+        import uuid
+
+        import meko
+
+        who = dict(call=meko.call, conversation_id=str(uuid.uuid4()),  # Meko wants a UUID here
+                   agent_id=os.environ.get("STILLTRUE_AGENT", "cli:still-true"))
+        try:
+            print(json.dumps((remember if verb == "remember" else recall)(*sys.argv[2:], **who), indent=1))
+        except ValueError as e:
+            sys.exit(str(e))
+    elif verb not in ("", "remember", "recall") and n in (0, 1):
+        result = check(*sys.argv[1:])
+        print(json.dumps(asdict(result)))
+        sys.exit({"true": 0, "false": 1}.get(result.verdict, 2))
+    else:
+        sys.exit(USAGE)
+

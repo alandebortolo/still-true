@@ -5,14 +5,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from stilltrue import check
+from stilltrue import check, recall, remember
 
 
 def git(repo, *args):
     subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
 
 
-class ProbeTest(unittest.TestCase):
+class RepoCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.repo = Path(self.tmp.name) / "repo"
@@ -33,6 +33,8 @@ class ProbeTest(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
+
+class ProbeTest(RepoCase):
     def v(self, probe):
         return check(probe, self.repo)
 
@@ -101,5 +103,72 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(self.v("run ok").verdict, "unknown")
 
 
+class FakeMeko:
+    """Stands in for meko.call: keeps memories the way Meko Cloud returned them on 24 Dec 2026."""
+
+    def __init__(self):
+        self.memories, self.calls = [], []
+
+    def __call__(self, name, **a):
+        self.calls.append(name)
+        if name == "memory_add":
+            meta = __import__("json").loads(a["metadata"]) if a.get("metadata") else {}
+            self.memories.append({"id": str(len(self.memories)), "memory": a["text"], "metadata": meta,
+                                  "agent_id": a["agent_id"]})
+        elif name == "memory_search":
+            return {"results": [dict(m) for m in self.memories]}
+        elif name == "memory_update":
+            self.memories[int(a["memory_id"])]["memory"] = a["text"]
+
+
+class MemoryTest(RepoCase):
+    def setUp(self):
+        super().setUp()
+        self.meko = FakeMeko()
+        self.as_claude = dict(call=self.meko, conversation_id="c", agent_id="claude_code:t")
+        self.as_codex = dict(call=self.meko, conversation_id="c", agent_id="codex:t")
+
+    def test_fact_true_at_write_time_is_recalled_as_true_by_another_agent(self):
+        remember("Dev server port is 3000", "contains config.env PORT=3000", self.repo, **self.as_claude)
+        (got,) = recall("port", self.repo, **self.as_codex)
+        self.assertEqual((got["status"], got["text"], got["by"]), ("true", "Dev server port is 3000", "claude_code:t"))
+        self.assertNotIn("memory_update", self.meko.calls)
+
+    def test_fact_whose_probe_does_not_hold_is_refused(self):
+        with self.assertRaises(ValueError):
+            remember("Dev server port is 4000", "contains config.env PORT=4000", self.repo, **self.as_claude)
+        with self.assertRaises(ValueError):
+            remember("x", "run gone", self.repo, **self.as_claude)
+        self.assertEqual(self.meko.calls, [])
+
+    def test_committed_change_retires_the_fact_for_everyone_and_leaves_a_record(self):
+        remember("Dev server port is 3000", "contains config.env PORT=3000", self.repo, **self.as_claude)
+        (self.repo / "config.env").write_text("PORT=4000\n")
+        git(self.repo, "commit", "-qam", "move port")
+        head = subprocess.run(["git", "-C", str(self.repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout
+        (got,) = recall("port", self.repo, **self.as_codex)
+        self.assertEqual(got["status"], "retired")
+        stored = self.meko.memories[0]["memory"]
+        for part in ("RETIRED at " + head[:12], "contains config.env PORT=3000", "Dev server port is 3000"):
+            self.assertIn(part, stored)
+        # the next agent gets the tombstone without running the probe or writing again
+        self.meko.calls.clear()
+        (again,) = recall("port", self.repo, **self.as_claude)
+        self.assertEqual((again["status"], self.meko.calls), ("retired", ["memory_search"]))
+
+    def test_uncommitted_edit_is_false_here_but_the_shared_fact_is_kept(self):
+        remember("Dev server port is 3000", "contains config.env PORT=3000", self.repo, **self.as_claude)
+        (self.repo / "config.env").write_text("PORT=4000\n")
+        (got,) = recall("port", self.repo, **self.as_codex)
+        self.assertEqual(got["status"], "false")
+        self.assertEqual(self.meko.memories[0]["memory"], "Dev server port is 3000")
+
+    def test_memory_without_a_probe_is_marked_unchecked(self):
+        self.meko("memory_add", text="We prefer tabs", agent_id="codex:t")
+        (got,) = recall("style", self.repo, **self.as_claude)
+        self.assertEqual(got["status"], "unchecked")
+
+
 if __name__ == "__main__":
     unittest.main()
+
