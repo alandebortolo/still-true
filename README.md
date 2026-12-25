@@ -30,7 +30,7 @@ Python 3.9 or newer and git. Standard library only, nothing to install.
 
 ```sh
 git clone https://github.com/alandebortolo/still-true && cd still-true
-python3 -m unittest test_stilltrue     # 35 tests, about 12 seconds, no network and no key
+python3 -m unittest test_stilltrue     # 35 tests, under a minute, no network and no key
 ```
 
 The probe engine without a Meko account, in a throwaway repository:
