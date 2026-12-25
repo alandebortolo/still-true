@@ -24,6 +24,38 @@ A shared fact carries the command that proves it. Before an agent relies on the 
 - Exit 1: the fact is false. It is retired for every agent, and the trace says which command disproved it.
 - Anything else (timeout, missing tool): unknown. The agent is told so; the fact is kept and flagged, never retired.
 
+## Setup
+
+Python 3.9 or newer and git. Standard library only, nothing to install.
+
+```sh
+git clone https://github.com/alandebortolo/still-true && cd still-true
+python3 -m unittest test_stilltrue     # 35 tests, about 12 seconds, no network and no key
+```
+
+The probe engine without a Meko account, in a throwaway repository:
+
+```sh
+ST=$PWD/stilltrue.py; cd "$(mktemp -d)" && git init -q
+printf 'PORT=3000\n' > config.env && git add -A
+git -c user.name=t -c user.email=t@example.com commit -qm init
+python3 "$ST" "contains config.env PORT=3000" .; echo "exit $?"   # verdict true, exit 0
+printf 'PORT=4000\n' > config.env
+git -c user.name=t -c user.email=t@example.com commit -qam "move the port"
+python3 "$ST" "contains config.env PORT=3000" .; echo "exit $?"   # verdict false, retire true, exit 1
+```
+
+With shared memory: an API key from Meko Cloud (https://cloud.mekodata.ai, the free plan is enough) in the
+environment, never in a file of the repository. The commands are under "What is built".
+
+```sh
+export MEKO_API_KEY=...                      # read from the environment only
+export STILLTRUE_AGENT=claude_code:myrepo    # the writer, stored next to each memory
+```
+
+`./demo.sh` also needs the `claude` and `codex` command line tools, logged in, and `STILLTRUE_DATAPACK=<id>` set to a
+datapack it is allowed to empty. `deck/build.py` needs python-pptx and LibreOffice, only to rebuild the slides.
+
 ## Demo
 
 `./demo.sh`, two repositories and a real `post-commit` hook (transcript under "Two repositories, two agents, one hook"; video of one run, 2 min 52 s: https://youtu.be/UaJWywIxGTg):
@@ -408,8 +440,8 @@ fact whose probe already fails, the tag, the single tombstone and the other-repo
 
 ## Submission checklist (17 Jan 2027, 14:30 BRT on HackerEarth; the landing page says 23:59 PT)
 
-- [x] Demo video under 5 minutes: https://youtu.be/UaJWywIxGTg (2 min 52 s, unlisted until the entry is submitted). Built from `video/demo.json` over the run under "The promoted demo again, after that fix"; the narration is my cloned voice, checked scene by scene against a transcription
+- [x] Demo video under 5 minutes: https://youtu.be/UaJWywIxGTg (2 min 52 s, unlisted). Built from `video/demo.json` over the run under "The promoted demo again, after that fix"; the narration is my cloned voice, checked scene by scene against a transcription
 - [x] Presentation: `deck/still-true.pdf`, 10 slides, rebuilt by `deck/build.py` (python-pptx, then LibreOffice)
-- [ ] Demo link (`./demo.sh` runs; nothing hosted yet)
-- [ ] Public repository with setup instructions
+- [x] Demo link (optional on the form): nothing is hosted, the prototype is this repository. "Setup" runs the probe engine without a key, `./demo.sh` runs the two agents
+- [x] Public repository with setup instructions ("Setup", checked in a clean clone with Python 3.9.6), MIT license
 - [ ] Meko: conversations, memory, learnings, knowledge base, artifacts, traces (30% of the score)
