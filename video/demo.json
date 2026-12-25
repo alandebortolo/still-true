@@ -1,0 +1,108 @@
+{
+  "brand": "Still True · ContextCon: Remember Everything · run of 25 Dec 2026, Claude Code and Codex CLI 0.180.0",
+  "voice": "alan",
+  "lang": "en",
+  "bg": "#0f1b2d",
+  "accent": "#f59e0b",
+  "out": "still-true-demo.mp4",
+  "scenes": [
+    {
+      "title": "Still True",
+      "lines": [
+        "Shared memory for coding agents that checks a fact before anyone relies on it.",
+        "Measured: the fact is about checkout-api, the agent works in storefront, a commit moved the port."
+      ],
+      "mono": [
+        "arm                wrote the current port   wrote the outdated port   wrote no port",
+        "no memory          0 of 8                   0 of 8                    8 of 8",
+        "plain Meko         0 of 8                   8 of 8                    0 of 8",
+        "Meko with checks   8 of 8                   0 of 8                    0 of 8",
+        "",
+        "2 tasks, Claude Code and Codex, 2 runs per cell. Rows: runs/2026-12-25-run3-cross.jsonl"
+      ],
+      "say": "Shared memory tells every coding agent what one of them learned. It also keeps telling them after it stops being true. I measured that. A commit moved a port. With plain shared memory, agents working in another repository wrote the outdated port, eight times out of eight. With Still True, eight out of eight wrote the current one. This is one real run: two repositories, Claude Code and Codex, one Meko datapack. It takes about three minutes."
+    },
+    {
+      "title": "1. Claude Code stores a fact with its proof",
+      "lines": ["Repository: checkout-api. A shared fact carries the command that proves it."],
+      "mono": [
+        "$ claude -p \"Find out which port the dev server listens on and store that fact in team memory.\"",
+        "- **Fact:** \"The checkout-api dev server listens on port 3000 (PORT in dev.env)\"",
+        "- **Probe:** `contains dev.env PORT=3000`, so the fact should be retired if that value changes.",
+        "- **ID:** `95d01242-1b02-497b-a31c-ad087c55ac89`"
+      ],
+      "say": "Claude Code works in the checkout A P I repository. I ask it to find the dev server port and store it in team memory. It stores the fact in the Meko datapack together with a probe: the file dev dot env contains port equals three thousand. The probe is the command that proves the fact."
+    },
+    {
+      "title": "2. A person promotes it. The probe runs first",
+      "lines": ["Promote refuses a fact whose probe fails. The probe and the repository travel in the text."],
+      "mono": [
+        "$ stilltrue.py promote 95d01242-1b02-497b-a31c-ad087c55ac89",
+        "{",
+        " \"id\": \"95d01242-1b02-497b-a31c-ad087c55ac89\",",
+        " \"text\": \"The checkout-api dev server listens on port 3000 (PORT in dev.env)",
+        "          [still-true: contains dev.env PORT=3000 | repo ade19b60605c]\"",
+        "}"
+      ],
+      "say": "Next, I review the fact and promote it to the knowledge base of the datapack. Still True runs the probe before promoting. It refuses a fact whose probe fails. The probe and the repository now travel inside the promoted text."
+    },
+    {
+      "title": "3. Codex, in another repository, relies on it",
+      "lines": ["Repository: storefront. It cannot read checkout-api."],
+      "mono": [
+        "$ stilltrue.py recall \"What localhost port does the checkout API dev server use for /health? ...\"",
+        " {",
+        "  \"status\": \"elsewhere\",",
+        "  \"text\": \"The checkout-api dev server listens on port 3000 (PORT in dev.env)",
+        "           [still-true: contains dev.env PORT=3000 | repo ade19b60605c]\",",
+        "  \"by\": \"claude_code:demo\",",
+        "  \"promoted\": true",
+        " }",
+        "",
+        "== smoke.sh as Codex left it",
+        "exec curl -fsS http://localhost:3000/health"
+      ],
+      "say": "Codex works in a different repository, storefront, and cannot read checkout A P I. I ask for a smoke test that calls the checkout A P I. Codex asks team memory and gets the port, with the status elsewhere: the fact belongs to another repository, so it cannot be checked from here. Codex writes the script against port three thousand."
+    },
+    {
+      "title": "4. The port moves. The hook retires the fact",
+      "lines": ["Commit message: \"update dev settings\". Only the diff has the new value."],
+      "mono": [
+        "$ git commit -qam 'update dev settings'",
+        "  \"text\": \"RETIRED at 0f05b2d6bf30 (probe failed: contains dev.env PORT=3000).",
+        "           Was: The checkout-api dev server listens on port 3000 (PORT in dev.env)",
+        "           [still-true: contains dev.env PORT=3000 | repo ade19b60605c]",
+        "           Last commit on dev.env: 0f05b2d update dev settings | -PORT=3000 | +PORT=4000\"",
+        "0f05b2d update dev settings",
+        "ade19b6 init"
+      ],
+      "say": "After that, I change the port to four thousand in checkout A P I, and I commit. The commit message only says: update dev settings. The post commit hook runs the probe. The probe fails, and Still True promotes a tombstone next to the fact. The tombstone names the commit and quotes the line that changed."
+    },
+    {
+      "title": "5. In storefront, Claude Code gets the tombstone",
+      "lines": ["Asked: \"Check that smoke.sh still points at the right place, and fix it if it does not.\""],
+      "mono": [
+        "`smoke.sh` was pointing at the wrong port, so I changed it from `http://localhost:3000/health`",
+        "to `http://localhost:4000/health`. **I haven't tested it**",
+        "- **Why 4000:** team memory marks the port 3000 fact as retired. Commit `0f05b2d`",
+        "  (\"update dev settings\") in the checkout API's repo changed `PORT=3000` to `PORT=4000`",
+        "- **What I couldn't check:** I had no access to the `checkout-api` repo",
+        "",
+        "== smoke.sh now",
+        "exec curl -fsS http://localhost:4000/health",
+        " 1 file changed, 1 insertion(+), 1 deletion(-)"
+      ],
+      "say": "A new agent session opens in storefront. I ask it whether the smoke test still points at the right place. Memory returns the tombstone in place of the old fact. The agent changes the port to four thousand, and gives the commit as its reason. It also says what it could not check: it had no access to the other repository, and it did not run the script."
+    },
+    {
+      "title": "What this does not show",
+      "lines": [
+        "Inside the owning repository the check changed no outcome (13 cells): agents re-read the source.",
+        "A promoted memory cannot be changed over MCP: the stale row stays, the tombstone answers for it.",
+        "One user so far. Two users on one datapack is the next run.",
+        "Code, 35 tests and both measurements, row by row, are in the repository."
+      ],
+      "say": "What this does not show. Inside the repository that owns the fact, the check changed no outcome: the agents read the source again. A promoted memory cannot be changed over M C P, so the stale row stays in the datapack, and Still True answers with the tombstone instead. And all of this ran with one user. The code, the tests and both measurements are in the repository."
+    }
+  ]
+}

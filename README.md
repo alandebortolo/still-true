@@ -26,7 +26,7 @@ A shared fact carries the command that proves it. Before an agent relies on the 
 
 ## Demo
 
-`./demo.sh`, two repositories and a real `post-commit` hook (transcript under "Two repositories, two agents, one hook"):
+`./demo.sh`, two repositories and a real `post-commit` hook (transcript under "Two repositories, two agents, one hook"; video of one run, 2 min 52 s: https://youtu.be/UaJWywIxGTg):
 
 1. Claude Code, in `checkout-api`, learns the dev port and saves it to a Meko datapack with its probe.
 2. Codex, in `storefront`, which cannot read `checkout-api`, writes a smoke test with the port it got from memory.
@@ -279,6 +279,32 @@ when the knowledge base returns a fact of another repository). After the change,
 
 Codex listed the processes and ports of the machine again, so this log is not in the repository either.
 
+### The promoted demo again, after that fix
+
+Same command, same datapack, 25 Dec 2026, two hours later. The two promoted rows of the first run were deleted by
+hand first (Meko console: Datapacks, the datapack, "Collective Memory" tab, Delete on each row, confirm), and
+`memory_get_all promoted=true` and `knowledgebase_search` both returned nothing before the run.
+
+```
+1.  Claude Code in checkout-api: remember "The checkout-api dev server listens on port 3000 (PORT in dev.env)"
+      probe: contains dev.env PORT=3000        id 95d01242…
+1b. stilltrue.py promote 95d01242…
+2.  Codex in storefront: recall -> elsewhere, promoted: true
+      writes  exec curl -fsS http://localhost:3000/health
+3.  a human commits PORT=4000 (0f05b2d, "update dev settings"); the hook promotes the tombstone
+4.  Claude Code in storefront: edits smoke.sh to http://localhost:4000/health
+      says  "team memory marks the port 3000 fact as retired. Commit 0f05b2d ("update dev settings") in the
+             checkout API's repo changed PORT=3000 to PORT=4000 in dev.env"
+      and   "I had no access to the checkout-api repo, so 4000 comes from the commit diff recorded in team
+             memory, not from the current file"
+    recall from storefront, after the run: one row, status retired
+```
+
+Claude Code no longer reports two rows that disagree. It did not run the script ("running the script needed an
+approval I didn't have") and did not store port 4000, giving as its reason that the probe has to run in
+`checkout-api`. One run; the demo video is cut from this transcript (`video/demo.json`, every terminal line in it
+is a line of this run).
+
 ### One repository (24 Dec 2026)
 
 
@@ -382,7 +408,7 @@ fact whose probe already fails, the tag, the single tombstone and the other-repo
 
 ## Submission checklist (17 Jan 2027, 14:30 BRT on HackerEarth; the landing page says 23:59 PT)
 
-- [ ] Demo video under 5 minutes
+- [x] Demo video under 5 minutes: https://youtu.be/UaJWywIxGTg (2 min 52 s, unlisted until the entry is submitted). Built from `video/demo.json` over the run under "The promoted demo again, after that fix"; the narration is my cloned voice, checked scene by scene against a transcription
 - [x] Presentation: `deck/still-true.pdf`, 10 slides, rebuilt by `deck/build.py` (python-pptx, then LibreOffice)
 - [ ] Demo link (`./demo.sh` runs; nothing hosted yet)
 - [ ] Public repository with setup instructions

@@ -1,0 +1,16 @@
+Still True: shared memory for coding agents that checks a fact before anyone relies on it.
+
+My entry for ContextCon: Remember Everything (YugabyteDB, HackerEarth), theme 1, One Memory, Every Coding Agent.
+
+A shared fact carries the command that proves it. When a commit makes the fact false, a post-commit hook retires it and promotes a tombstone that names the commit and quotes the changed line. An agent in another repository, which cannot read the source, gets the tombstone in place of the old fact.
+
+This is one real run on a Meko Cloud datapack, 25 Dec 2026: Claude Code and Codex CLI 0.180.0, two repositories, one hook. Every terminal line on screen is a line of that run. The narration is my own voice, cloned and synthesized on my machine.
+
+CHAPTERS
+00:00 The measurement: outdated port 8 of 8 with plain shared memory
+00:32 Claude Code stores a fact with its probe
+00:55 A person promotes the fact
+01:13 Codex, in another repository, relies on it
+01:39 The port moves, the commit hook retires the fact
+02:03 Claude Code gets the tombstone and fixes the script
+02:26 What this does not show
