@@ -168,8 +168,9 @@ instruction files loaded; the measurement has to run them with a clean configura
 
 ## Next
 
-- The measurement again with cells kept apart inside one datapack (`run_id` on `memory_add` and `memory_search`, not
-  tried yet), the missing cells, several runs per cell, and a task where re-reading the repository is expensive.
+- The measurement again with cells kept apart inside one datapack (`run_id` on `memory_add` and `memory_search`; first try, 25 Dec
+  2026: a search with a `run_id` that is not a UUID is an error, and with a UUID it returned nothing two seconds
+  after the add, so this is not confirmed), the missing cells, several runs per cell, and a task where re-reading the repository is expensive.
 - Nothing links the new fact to the tombstone it replaces; an agent gets both and has to read the statuses.
 
 ## What Meko Cloud did (one run, 24 Dec 2026, MCP server 3.2.4, free plan, one user)
@@ -182,6 +183,8 @@ instruction files loaded; the measurement has to run them with a clean configura
 - Free plan allowances are one-time: 1,000 conversation turns and 10,000 memory adds. The measurement has to fit.
 - The free plan refused the 11th `datapack_create` (`FREE_TIER_DATAPACK_LIMIT`), and kept refusing after eight
   datapacks were deleted and only two were left (25 Dec 2026, checked twice, minutes apart).
+- Three `memory_search` calls of that night did not answer within 45 to 100 seconds; the same call answered at once
+  minutes earlier. `meko.call` waits 60 seconds per read and has no retry.
 - `metadata` has to be a JSON string (a dict is rejected) and `conversation_id` has to be a UUID.
 - `memory_update` sent as another agent id rewrote the text and kept the metadata; `memory_search` still finds the
   rewritten memory. `memory_update` takes no metadata, so the retirement record lives in the text.
