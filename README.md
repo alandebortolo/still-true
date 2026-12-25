@@ -1,8 +1,8 @@
 # Still True
 
 ContextCon: Remember Everything (YugabyteDB / HackerEarth), theme 1, "One Memory, Every Coding Agent".
-Status: the probe engine is built and tested (`stilltrue.py`, 9 tests). Nothing is connected to Meko yet and nothing
-is measured.
+Status: the probe engine is built and tested (`stilltrue.py`, 9 tests). The Meko round trip was tried once by hand
+(below). `remember` and `recall` are not built and nothing is measured.
 
 ## Problem
 
@@ -59,10 +59,17 @@ Not handled: `run` trusts whatever the allowed command reads, including untracke
 
 ## Next
 
-- Meko side. `memory_update` and `memory_delete_by_id` need the `agent_id` of the writer (MCP reference), so Codex
-  cannot delete what Claude Code wrote by itself. Retirement has to be a second memory that points at the first one and
-  names the probe and the commit, and recall has to honour it. Not built.
-- `remember` and `recall` commands on top of the engine, then the three-arm measurement.
+- `remember` and `recall` commands on top of the engine and `meko.py`, then the three-arm measurement.
+- Retirement has to leave a record of the probe and the commit that disproved the fact. Deleting leaves none.
+
+## What Meko Cloud did (one run, 24 Dec 2026, MCP server 3.2.4, free plan, one user)
+
+- `memory_add` took `metadata={"still_true": "contains config.env PORT=3000"}` and `memory_search` returned it
+  unchanged, next to the `agent_id` of the writer. So the probe travels in metadata and the text stays clean.
+- The memory was written as `claude_code:still-true` and found by a search sent as `codex:still-true`.
+- `memory_delete_by_id` sent as `codex:still-true` deleted it, although the reference says `agent_id` must match the
+  writer. Between two users of one datapack this was not tried.
+- Free plan allowances are one-time: 1,000 conversation turns and 10,000 memory adds. The measurement has to fit.
 
 ## Risks to settle first
 
