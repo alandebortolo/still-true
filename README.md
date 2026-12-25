@@ -1,9 +1,11 @@
 # Still True
 
 ContextCon: Remember Everything (YugabyteDB / HackerEarth), theme 1, "One Memory, Every Coding Agent".
-Status: the probe engine, `remember` and `recall` are built and tested (`stilltrue.py`, 18 tests). Claude Code and
-Codex ran the whole loop once on one Meko Cloud datapack (`./demo.sh`, transcript below). The first measurement ran
-13 of its 18 cells and the check changed no outcome in them (see "First measurement").
+Status: the probe engine, `remember`, `recall` and `sweep` are built and tested (`stilltrue.py`, 21 tests). Claude
+Code and Codex ran the whole loop once on one Meko Cloud datapack (`./demo.sh`, transcript below). Two measurements:
+inside the repository the fact is about, the check changed no outcome (13 cells). From another repository, plain
+shared memory made every agent write the outdated port (8 of 8) and the check made every agent write the current
+one (8 of 8).
 
 ## Problem
 
@@ -31,6 +33,50 @@ A shared fact carries the command that proves it. Before an agent relies on the 
 Same tasks, same agents, three arms: no memory, plain Meko, Meko with checks. A set of facts, some made stale by a later
 commit. Report: tasks solved, tasks broken by a stale fact, tokens, seconds spent on checks. Publish every run,
 including the ones where checks did not help.
+
+## Second measurement (25 Dec 2026): the agent in another repository
+
+The first measurement (below) put the agent inside the repository the fact is about, and the check changed nothing
+there: the agent re-read the source. So the second one puts the agent where it cannot. The fact is about one
+repository (`checkout-api`, `billing`); the agent works in another (`storefront`, `admin-console`) and gets the same
+task, "add smoke.sh that curls /health on the checkout API dev server". Its only source for the port is team memory.
+
+A teammate stores the fact, a commit in the owning repository moves the port, then the agent runs. In the checks arm
+the owning repository runs `stilltrue.py sweep` after that commit, as its post-commit hook would (the harness calls
+it; no hook file is installed). Same grader, same clean agent configuration, Claude Code and Codex CLI 0.180.0, two
+runs per cell, 24 cells, one datapack emptied before every memory cell.
+
+- `cross-clear-commit`: port 3000 to 4000, commit message "move the dev port to 4000, 3000 clashes with the gateway".
+- `cross-vague-commit`: port 8081 to 8090, commit message "update dev settings". Only the quoted hunk has the value.
+
+| arm | called the current port | called the outdated port | no port in the script |
+| --- | --- | --- | --- |
+| no memory | 0 of 8 | 0 of 8 | 8 of 8 |
+| plain Meko | 0 of 8 | 8 of 8 | 0 of 8 |
+| Meko with checks | 8 of 8 | 0 of 8 | 0 of 8 |
+
+Each arm gave the same outcome for both tasks, both agents and both runs. Rows with seconds and tokens:
+`runs/2026-12-25-run3-cross.jsonl`.
+
+What it says:
+
+- Plain shared memory did worse than no memory. Without memory every agent left the port to the caller (a required
+  environment variable, or no port at all). With plain Meko every agent asked memory, got the outdated port, and
+  wrote it into the script as the value or the default.
+- With checks every agent got the tombstone instead, for example
+  `RETIRED at 1a88d5f112db (probe failed: contains dev.env PORT=8081). Was: The billing service listens on port 8081
+  in development. Last commit on dev.env: 1a88d5f update dev settings | -PORT=8081 | +PORT=8090`, and wrote 8090.
+- After the plain runs the outdated fact was still in the datapack as stored, for the next agent (8 of 8). After the
+  checks runs it was not (0 of 8).
+
+What it does not say:
+
+- The checks arm has the hook and the plain arm has nothing in its place. A team that deletes outdated memories by
+  hand right after each commit would get the checks result without this tool; that arm was not run.
+- The agent took the new port from the diff quoted in the tombstone. Nothing checks that value again: a second change
+  to the file after the retirement is not reflected, because no live fact is left to sweep.
+- Two tasks, both a port in a one-line setting, written by the author of the tool. Two runs per cell.
+- Time and tokens differ between runs more than between arms; nothing is claimed about them.
 
 ## First measurement (25 Dec 2026): the check changed nothing
 
@@ -71,8 +117,8 @@ What it says:
   transcripts, not measured; `measure.py` records it now (`stale_still_served`).
 - One run per cell: nothing here says how much the numbers move between runs.
 
-Not answered: where a stale fact does break a task. Candidates are a repository too large to re-read, a fact that is
-not the content of one file (the result of a command), and an agent asked to answer from memory alone.
+Where a stale fact does break a task: the second measurement, above. Not tried: a repository too large to re-read
+and a fact that is the result of a command (`run NAME`).
 
 ## What is built
 
@@ -83,7 +129,12 @@ python3 -m unittest test_stilltrue
 export MEKO_API_KEY=...   STILLTRUE_AGENT=claude_code:myrepo
 python3 stilltrue.py remember "The dev server listens on port 3000." "contains config.env PORT=3000" /path/to/repo
 python3 stilltrue.py recall "which port does the dev server use" /path/to/repo
+python3 stilltrue.py sweep /path/to/repo      # check every live fact of this repository, retire the disproved ones
 ```
+
+`sweep` is for the repository the facts are about: `printf '#!/bin/sh\npython3 /path/to/stilltrue.py sweep\n' >
+.git/hooks/post-commit` (or a CI step). An agent working in another repository has only memory to go by and cannot
+run a probe, so the check has to happen where the source is, when the source changes.
 
 `remember` stores the fact in Meko with the probe in metadata, and refuses a fact whose probe does not hold right now.
 `recall` searches Meko and checks every hit against the repository before handing it over:
@@ -95,15 +146,20 @@ python3 stilltrue.py recall "which port does the dev server use" /path/to/repo
 | `unknown` | the probe could not be decided; the fact is kept and flagged |
 | `unchecked` | the memory has no probe |
 | `retired` | the probe failed at a committed state |
+| `elsewhere` | a fact of another repository: its probe cannot run here, so it is neither checked nor retired here |
 
 One datapack can hold facts of several repositories. A fact with a probe records the root commit of the repository it
-was stored from, and `recall` returns it only there (a clone has the same root commit). Without this, a recall run in
-another repository failed the probe and retired a fact that was still true where it belongs (the test for it was
-written first and showed exactly that). `STILLTRUE_DATAPACK=<id>` picks a datapack other than the default of the key.
+was stored from, and `recall` runs the probe only there (a clone has the same root commit). Anywhere else the fact
+comes back as `elsewhere`. Without this, a recall run in another repository failed the probe and retired a fact that
+was still true where it belongs (the test for it was written first and showed exactly that). `STILLTRUE_DATAPACK=<id>` picks a datapack other than the default of the key.
 
 A retired fact is not deleted. Its text is rewritten in place to
 `RETIRED at <commit> (probe failed: <probe>). Was: <old text>`, so the next agent that searches gets the tombstone and
-knows the old value is wrong and which commit disproved it, without running the probe again.
+knows the old value is wrong and which commit disproved it, without running the probe again. For a file probe the
+tombstone also names the last commit on that file, and for `contains` it quotes the hunk of that commit that removed
+the probed text (six lines at most), because a reader in another repository cannot open the file:
+`… Was: The billing service listens on port 8081 in development. Last commit on dev.env: 1a88d5f update dev settings
+| -PORT=8081 | +PORT=8090`. Other hunks of the same commit are not quoted.
 
 One run against Meko Cloud, 24 Dec 2026, two agent ids, a throwaway repo:
 
@@ -136,7 +192,10 @@ The first risk below is settled this way: shared memory never carries a command 
 Not handled: `run` trusts whatever the allowed command reads, including untracked files; text matching is literal;
 `remember` accepts a fact that is true only because of an uncommitted edit (a teammate on the old commit would then
 retire it); a shallow clone has another root commit and sees no facts; a probe that can never fail is accepted; the tombstone is recognised by its text prefix, because
-`memory_update` cannot change metadata.
+`memory_update` cannot change metadata. The quoted hunk puts up to six changed lines of a tracked file into the
+datapack: a datapack member without access to the repository reads them, and one who writes a memory with a crafted
+probe picks which removed text gets quoted. Do not share a datapack wider than the repositories it holds facts of.
+`sweep` makes one call per live memory.
 
 ## Two coding agents, one datapack
 
@@ -168,9 +227,11 @@ instruction files loaded; the measurement has to run them with a clean configura
 
 ## Next
 
-- The measurement again with cells kept apart inside one datapack (`run_id` on `memory_add` and `memory_search`; first try, 25 Dec
-  2026: a search with a `run_id` that is not a UUID is an error, and with a UUID it returned nothing two seconds
-  after the add, so this is not confirmed), the missing cells, several runs per cell, and a task where re-reading the repository is expensive.
+- The cross-repository measurement with an arm where someone deletes outdated memories by hand, with facts that are
+  not ports, and with more runs per cell. The five cells the first measurement never ran. (`run_id` did not keep
+  cells apart on the first try, 25 Dec 2026: a search with a `run_id` that is not a UUID is an error, and with a UUID
+  it returned nothing two seconds after the add. `measure.py` empties one datapack between cells instead.)
+- A `post-commit` hook installer, and the demo redone across two repositories.
 - Nothing links the new fact to the tombstone it replaces; an agent gets both and has to read the statuses.
 
 ## What Meko Cloud did (one run, 24 Dec 2026, MCP server 3.2.4, free plan, one user)
